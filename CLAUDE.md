@@ -4,10 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Flyxbot is a single-guild Discord bot on `discord.py` 2.7 (Python 3.11+). The whole
-project is `bot.py`, `config.py`, and four cogs. There is no test suite; `ruff` is the
-only tooling (configured in `pyproject.toml`). It runs from a virtualenv on the host
-or in a container; both paths are documented in `README.md`.
+Flyxbot is a Discord bot on `discord.py` 2.7 (Python 3.11+). It's run for one server
+but works in any. The whole project is `bot.py`, `config.py`, and the cogs in `cogs/`.
+There is no test suite; `ruff` is the only tooling (configured in `pyproject.toml`).
+Cogs with real logic carry a self-check instead: `python -m cogs.flashback`,
+`python -m cogs.music`. It runs from a virtualenv on the host or in a container; both
+paths are documented in `README.md`.
 
 See `README.md` for setup, required privileged intents, and the env-var table.
 
@@ -24,8 +26,8 @@ docker compose up -d --build                # or run it in a container
 
 Both installers are idempotent and support `--dry-run` / `-DryRun`, which prints
 every command instead of running it — use that when changing them. `install.sh`
-is pinned to LF by `.gitattributes`; a CRLF shebang breaks it on Linux, and the
-same rule now covers `Dockerfile` and `docker-compose.yml`.
+is pinned to LF by `.gitattributes`, as are the Docker files; a CRLF shebang breaks
+it on Linux.
 
 **Docker.** The `Dockerfile` is two stages: the first builds `/opt/venv`, the second
 copies it next to the source at `/app` and runs as the unprivileged `flyxbot` user.
@@ -61,8 +63,8 @@ readable message if no token is found.
 (unlike an `on_ready` handler, which re-fires on every reconnect).
 
 **Command tree is never auto-synced.** Syncing globally on each startup wastes rate
-limits, so `cogs/owner.py` owns a prefix-only `sync` command (owner-gated, the standard
-Umbra recipe). Any change to a command signature needs a manual `>sync`.
+limits, so `cogs/owner.py` owns a prefix-only, owner-gated `sync` command. Any change to
+a command signature needs a manual `>sync`.
 
 **Configuration.** All guild IDs live in `config.py` as a frozen `Settings` dataclass
 read from the environment. Never hardcode a snowflake in a cog — add a field to
@@ -73,7 +75,8 @@ by every guild the bot is in, so it can only ever be correct in one of them. Res
 `ctx`/`guild` wherever Discord already gives an answer (`guild.default_role`, `ctx.channel`,
 `ctx.me`). Gate commands on Discord permissions (`@commands.has_permissions`), never on a
 configured role ID: a `commands.has_role(id)` check is bound at import time and locks the
-command out of every other guild, including for its owner.
+command out of every other guild, including for its owner. `status` checks for the
+guild's owner instead, because no Discord permission covers a bot's presence.
 
 `owner_user_id` names a user rather than anything inside a guild, so the bot works in
 any server with no setup beyond the invite. The one deliberate exception is Channel
@@ -121,8 +124,7 @@ subclass and an `async def setup(bot)`. No registration list to update.
 - Gate destructive commands with both `@commands.has_permissions(...)` and
   `@commands.bot_has_permissions(...)`, plus `@commands.guild_only()` wherever `ctx.guild`
   is dereferenced. Where an argument escalates what a command does (`modroulette`'s
-  `ban`), check the extra permission in the body — the decorator only sees the floor, and
-  make sure the loop variable doesn't shadow the command's own `member` parameter.
+  `ban`), check the extra permission in the body — the decorator only sees the floor.
 - Pass `reason=` on every audit-logged action (kick, ban, role change, channel edit).
 - Use `app_commands.describe(...)` so slash options get help text.
 - Nothing blocking in a coroutine — no `time.sleep`, no sync HTTP. Ruff's `ASYNC` rules
