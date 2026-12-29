@@ -110,8 +110,9 @@ voice when that task ends, however it ends. A few things there look removable an
 
 yt-dlp has no upper version bound on purpose, but Docker caches the install layer, so
 picking up a new release takes `docker compose build --no-cache`. discord.py's `voice`
-extra brings the encryption Discord requires for voice, and yt-dlp's `deno` extra the
-JavaScript runtime YouTube needs. ffmpeg is a system package: the Dockerfile and both
+extra brings `davey`, the encryption Discord requires for voice; it's held below 0.2,
+which discord.py 2.7.1 sends silence with. yt-dlp's `deno` extra is the JavaScript
+runtime YouTube needs. ffmpeg is a system package: the Dockerfile and both
 installers add it, and the cog doesn't load without it.
 
 **Adding a command** means dropping a `.py` file in `cogs/` with a `commands.Cog`

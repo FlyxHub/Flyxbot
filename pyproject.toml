@@ -6,6 +6,10 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "discord.py[voice]>=2.7,<3",
+    # Voice encryption. discord.py 2.7.1 allows 0.2 but doesn't work with it: the bot
+    # joins and lights up, and nobody hears anything. Drop this line once
+    # https://github.com/Rapptz/discord.py/pull/10548 is in a release.
+    "davey>=0.1.7,<0.2",
     "python-dotenv>=1.0",
     # zoneinfo has no timezone database of its own on Windows or in slim images.
     "tzdata",
