@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import itertools
+import json
 import logging
 import re
 import shutil
@@ -12,7 +13,6 @@ import subprocess
 import sys
 import tempfile
 from collections import deque
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -41,7 +41,6 @@ EXTRACTORS = [r"youtube(:.*)?", r"soundcloud(:.*)?"]
 
 LOOKUP_OPTIONS: dict[str, Any] = {
     "allowed_extractors": EXTRACTORS,
-    "extract_flat": "in_playlist",  # titles only, without opening every track
     "noplaylist": True,  # a video opened from a playlist means just that video
     "playlistend": PLAYLIST_LIMIT,
     "cachedir": False,  # the container's filesystem is read-only
@@ -51,12 +50,14 @@ LOOKUP_OPTIONS: dict[str, Any] = {
     "logger": log,
 }
 
-#: Writes a track's audio to stdout. The URL goes on the end.
+#: Waits for a track's details on stdin, then writes its audio to stdout.
 STREAM_COMMAND = [
     *(sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-cache-dir", "--quiet"),
     *("--color", "never", "--ies", ",".join(EXTRACTORS), "--socket-timeout", "10"),
     *("--no-playlist", "--playlist-items", "1"),
-    *("--format", "bestaudio[acodec=opus]/bestaudio/best", "--output", "-", "--"),
+    *("--format", "bestaudio[acodec=opus]/bestaudio/best", "--output", "-"),
+    # When saved details have expired, stopping at the error is what makes it look again.
+    *("--abort-on-error", "--load-info-json", "-"),
 ]
 
 
@@ -70,6 +71,9 @@ class Track:
     url: str
     duration: float | None
     requester: str
+    #: Everything yt-dlp found out, as JSON, so that playing doesn't look it all up again.
+    #: Tracks from a playlist don't have it.
+    info: str | None = None
 
     def __str__(self) -> str:
         title = discord.utils.escape_markdown(discord.utils.escape_mentions(self.title[:100]))
@@ -94,6 +98,7 @@ class Player:
     #: Set when the current track ends or is skipped; replaced for every track.
     done: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[None] | None = None
+    downloader: Downloader = field(default_factory=lambda: Downloader())
 
     async def say(self, message: str) -> None:
         with contextlib.suppress(discord.HTTPException):
@@ -111,37 +116,55 @@ def to_query(text: str) -> str:
 
 
 def find_tracks(query: str, requester: str) -> list[Track]:
-    """Look up titles only. Blocking; run it in a thread."""
-    with yt_dlp.YoutubeDL(LOOKUP_OPTIONS) as ydl:
+    """Look up what to queue. Blocking; run it in a thread."""
+    # Opening all of a playlist's tracks takes minutes, so those only get their titles.
+    flat = False if query.startswith(("ytsearch1:", "scsearch1:")) else "in_playlist"
+    with yt_dlp.YoutubeDL({**LOOKUP_OPTIONS, "extract_flat": flat}) as ydl:
         # The SoundCloud app shares short links that only yt-dlp's generic extractor follows.
         if query.startswith("https://on.soundcloud.com/"):
             query = ydl.urlopen(query).url
         info = ydl.extract_info(query, download=False) or {}
         entries = list(info["entries"]) if "entries" in info else [info]
-    tracks = []
-    for entry in filter(None, entries):
-        url = entry.get("webpage_url") or entry.get("url")
-        if url:
-            title = entry.get("title") or "Untitled track"
-            tracks.append(Track(title, url, entry.get("duration"), requester))
+        tracks = []
+        for entry in filter(None, entries):
+            url = entry.get("webpage_url") or entry.get("url")
+            if url:
+                title = entry.get("title") or "Untitled track"
+                full = json.dumps(ydl.sanitize_info(entry)) if "formats" in entry else None
+                tracks.append(Track(title, url, entry.get("duration"), requester, full))
     return tracks
 
 
-@contextlib.contextmanager
-def open_stream(track: Track) -> Iterator[discord.FFmpegOpusAudio]:
-    """Download a track through ffmpeg as it plays.
+class Downloader:
+    """A yt-dlp process for one track, started early because it takes a second to load.
 
     yt-dlp does the downloading, because YouTube refuses most of its stream URLs when
     they're handed to ffmpeg to fetch.
     """
-    # SoundCloud streams come in pieces, which yt-dlp keeps in its working directory.
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
-        ytdl = subprocess.Popen([*STREAM_COMMAND, track.url], stdout=subprocess.PIPE, cwd=scratch)
-        try:
-            yield discord.FFmpegOpusAudio(ytdl.stdout, pipe=True, options="-vn")
-        finally:
-            ytdl.kill()
-            ytdl.wait()
+
+    def __init__(self) -> None:
+        # SoundCloud streams come in pieces, which yt-dlp keeps in its working directory.
+        self.scratch = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.process = subprocess.Popen(
+            STREAM_COMMAND, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=self.scratch.name
+        )
+
+    def open(self, track: Track) -> discord.FFmpegOpusAudio:
+        """Start the track and wait for its first sound. Blocking; run it in a thread."""
+        info = track.info or json.dumps({"_type": "url", "url": track.url})
+        with contextlib.suppress(OSError):  # it was closed, so there's no audio either
+            self.process.stdin.write(info.encode())
+            self.process.stdin.close()
+        source = discord.FFmpegOpusAudio(self.process.stdout, pipe=True, options="-vn")
+        # Costs the first 20ms, and is the only way to tell a refused track from a short one.
+        if not source.read():
+            raise NoAudioError("no audio")
+        return source
+
+    def close(self) -> None:
+        self.process.kill()
+        self.process.wait()
+        self.scratch.cleanup()
 
 
 class Music(commands.Cog):
@@ -191,6 +214,7 @@ class Music(commands.Cog):
         except Exception:
             log.exception("Music player crashed")
         finally:
+            player.downloader.close()
             # Locked so that a `play` arriving now reconnects instead of joining a dead queue.
             async with self.connecting:
                 await player.voice.disconnect(force=True)
@@ -206,15 +230,16 @@ class Music(commands.Cog):
                 log.error("Playback of %s failed", track.url, exc_info=error)
             loop.call_soon_threadsafe(done.set)
 
-        with open_stream(track) as source:
-            # Costs the first 20ms, and is the only way to tell a refused track from a short one.
-            if not await asyncio.to_thread(source.read):
-                raise NoAudioError("no audio")
+        try:
+            source = await asyncio.to_thread(player.downloader.open, track)
             if done.is_set():  # skipped while it was loading
                 return
             player.voice.play(source, after=after)
             await player.say(f"Now playing {track}, requested by {track.requester}.")
             await done.wait()
+        finally:
+            player.downloader.close()
+            player.downloader = Downloader()
 
     # ------------------------------------------------------------- helpers ----
 
@@ -270,20 +295,27 @@ class Music(commands.Cog):
     @app_commands.describe(query="A song name, or a YouTube or SoundCloud link.")
     async def play(self, ctx: commands.Context, *, query: str) -> None:
         """Plays a song, or adds it to the queue"""
-        if ctx.author.voice is None:
-            raise commands.UserInputError("Join a voice channel first.")
-        async with ctx.typing():
+        name = ctx.author.display_name
+        requester = discord.utils.escape_markdown(discord.utils.escape_mentions(name))
+
+        async def look_up() -> list[Track]:
             try:
-                name = ctx.author.display_name
-                requester = discord.utils.escape_markdown(discord.utils.escape_mentions(name))
-                tracks = await asyncio.to_thread(find_tracks, to_query(query), requester)
+                return await asyncio.to_thread(find_tracks, to_query(query), requester)
             except yt_dlp.utils.YoutubeDLError as exc:
                 log.warning("Lookup of %r failed: %s", query, exc)
-                tracks = []
+                return []
+
+        async with ctx.typing():
+            # Both take a while, so do them together.
+            player, tracks = await asyncio.gather(self.player_for(ctx), look_up())
             if not tracks:
+                if player.current is None and not player.queue:
+                    await self.leave(player)
                 raise commands.UserInputError(
-                    "I couldn't find that. Give me a song name, or a YouTube or SoundCloud link."
+                    "I couldn't find that, or the site won't let me play it. "
+                    "Give me a song name, or a YouTube or SoundCloud link."
                 )
+            # Asked again because someone may have used `stop` during the lookup.
             player = await self.player_for(ctx)
             player.channel = ctx.channel
             player.queue.extend(tracks)

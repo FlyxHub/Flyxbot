@@ -105,6 +105,9 @@ voice when that task ends, however it ends. A few things there look removable an
   it yt-dlp would fetch any URL, including ones on the host's own network.
 - yt-dlp downloads and pipes to ffmpeg. Handing ffmpeg the stream URL is simpler, but
   YouTube answers most of those with a 403.
+- `play` joins voice, looks the song up, and loads yt-dlp all at once, and the lookup's
+  result is reused for playback. What's left of the wait on YouTube is mostly the time
+  its ads would take, which yt-dlp sits out; leave that alone.
 - If YouTube starts refusing the bot, update yt-dlp. Don't add cookies, proxies, or
   tokens to get past its bot checks; the owner decided against that.
 
