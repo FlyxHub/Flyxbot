@@ -37,7 +37,7 @@ that layer. `.env` is in `.dockerignore` and reaches the container through
 compose file is load-bearing: Python installs no `SIGTERM` handler and PID 1 ignores
 signals with a default disposition, so without an init `docker compose stop` sits
 through the full grace period and then SIGKILLs the bot. The container runs
-`read_only`, which holds only as long as nothing in the bot writes to disk.
+`read_only` with a tmpfs on `/tmp`, so anything that writes has to write there.
 
 `install.sh --docker` is a third mode alongside the default and `--systemd`, not an
 addition to them: it installs Docker Engine from Docker's own apt repository and
@@ -94,6 +94,22 @@ logged with a traceback). Ordering inside that `match` matters: subclasses must 
 before their bases (`MemberNotFound` before `UserInputError`, `MissingPermissions` before
 `CheckFailure`). New commands should not add their own `@cmd.error` handler — the global
 handler still runs too, so the user would get two replies.
+
+**Music.** `cogs/music.py` runs one task per guild that plays its queue, and leaves
+voice when that task ends, however it ends. A few things there look removable and aren't:
+
+- `EXTRACTORS` is a security boundary. `play` takes links from any member, and without
+  it yt-dlp would fetch any URL, including ones on the host's own network.
+- yt-dlp downloads and pipes to ffmpeg. Handing ffmpeg the stream URL is simpler, but
+  YouTube answers most of those with a 403.
+- If YouTube starts refusing the bot, update yt-dlp. Don't add cookies, proxies, or
+  tokens to get past its bot checks; the owner decided against that.
+
+yt-dlp has no upper version bound on purpose, but Docker caches the install layer, so
+picking up a new release takes `docker compose build --no-cache`. discord.py's `voice`
+extra brings the encryption Discord requires for voice, and yt-dlp's `deno` extra the
+JavaScript runtime YouTube needs. ffmpeg is a system package: the Dockerfile and both
+installers add it, and the cog doesn't load without it.
 
 **Adding a command** means dropping a `.py` file in `cogs/` with a `commands.Cog`
 subclass and an `async def setup(bot)`. No registration list to update.

@@ -26,7 +26,10 @@ ENV PATH="/opt/venv/bin:$PATH"
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 
-# Nothing in the bot writes to disk, so it runs as a normal user with no home
+# The music cog decodes audio with ffmpeg.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+
+# The bot writes nothing outside /tmp, so it runs as a normal user with no home
 # directory. docker-compose.yml mounts the root filesystem read-only to match.
 RUN useradd --system --no-create-home --shell /usr/sbin/nologin flyxbot
 

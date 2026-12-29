@@ -2,7 +2,7 @@
 
 Flyxbot is a moderation and entertainment bot for a single Discord server. It
 provides kick, ban, and slowmode commands for
-moderators, a set of games and lookup commands for everyone, and direct-message
+moderators, music, games, and lookup commands for everyone, and direct-message
 alerts when someone edits or deletes a message that mentions you.
 
 Every command works two ways: as a text command with the `>` prefix, and as a
@@ -79,13 +79,13 @@ Paste the token somewhere safe for now. You need it during installation.
    from the portal's **General Information** page:
 
    ```text
-   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=85078&scope=bot+applications.commands
+   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=3230806&scope=bot+applications.commands
    ```
 
 1. Open the URL in a browser.
 1. Select your server, and then select **Authorize**.
 
-The `permissions=85078` value grants exactly what Flyxbot's commands need:
+The `permissions=3230806` value grants exactly what Flyxbot's commands need:
 
 | Permission | Required by |
 | --- | --- |
@@ -95,6 +95,7 @@ The `permissions=85078` value grants exactly what Flyxbot's commands need:
 | Kick Members | `kick`, `modroulette`, `roulette kick` |
 | Ban Members | `ban`, `unban`, `modroulette`, `roulette ban` |
 | Manage Channels | `sm set`, `sm off` |
+| Connect, Speak | The [music commands](#music) |
 
 > [!CAUTION]
 > Discord permissions aren't enough on their own. In **Server Settings > Roles**,
@@ -213,7 +214,7 @@ a crash and starts again when the host reboots. It stays down after
 | --- | --- |
 | `python:3.13-slim`, two stages | Only the finished virtualenv is copied forward, so pip and the build tools don't ship. |
 | Dependencies read from `pyproject.toml` | One dependency list in the repo instead of two that drift apart. |
-| Runs as the `flyxbot` user, read-only filesystem | The bot writes nothing to disk. |
+| Runs as the `flyxbot` user, read-only filesystem | The bot writes nothing outside `/tmp`, which is held in memory. |
 | `init: true` | Python installs no `SIGTERM` handler, and PID 1 ignores signals with a default disposition. Without an init to forward it, every `docker compose stop` would wait out the 10-second grace period and then kill the bot. |
 | Log rotation at 10 MB x 3 | A bot that runs for months otherwise fills the disk with JSON logs. |
 
@@ -242,7 +243,8 @@ distributions.
    ```
 
    The installer finds a Python 3.11 or later interpreter, or installs one from
-   `apt`. It then creates a virtual environment in `.venv`, installs the bot's
+   `apt`, along with `ffmpeg` for the music commands. It then creates a virtual
+   environment in `.venv`, installs the bot's
    dependencies, and creates `.env` from `.env.example`.
 
 1. Continue to [Configure the bot](#configure-the-bot).
@@ -297,7 +299,8 @@ installs from there. No action is needed from you.
    ```
 
    The installer finds a Python 3.11 or later interpreter, or installs one with
-   `winget`. It then creates a virtual environment in `.venv`, installs the bot's
+   `winget`, along with `ffmpeg` for the music commands. It then creates a virtual
+   environment in `.venv`, installs the bot's
    dependencies, and creates `.env` from `.env.example`.
 
 1. Continue to [Configure the bot](#configure-the-bot).
@@ -507,6 +510,31 @@ Run each of these as `>command` or `/command`.
 | `roulette kick` | One-in-six chance of kicking you. |
 | `roulette ban` | One-in-six chance of banning you. |
 
+### Music
+
+Join a voice channel first. Everything except `nowplaying` and `queue` only works
+from the channel the bot is playing in.
+
+| Command | Description |
+| --- | --- |
+| `play <query>` | Plays a song, or adds it to the queue. Takes a song name, or a YouTube or SoundCloud link. |
+| `pause`, `resume` | Pauses and resumes the music. |
+| `skip` | Skips the current song. |
+| `stop` | Stops the music, clears the queue, and leaves the channel. |
+| `nowplaying` | Shows the current song. |
+| `queue` | Shows the next 10 songs. |
+
+Names are searched on YouTube. Start with `sc:` to search SoundCloud instead, for
+example `play sc: some song`. A playlist link queues its first 50 songs.
+
+The bot leaves after a minute alone in the channel, or after five minutes with
+nothing to play. The queue isn't saved, so restarting the bot clears it.
+
+> [!NOTE]
+> YouTube sometimes refuses to serve a song. The bot says so and moves on, and it
+> clears the queue after three refusals in a row. If that starts happening to every
+> song, [update yt-dlp](#troubleshoot) first.
+
 ### Moderators
 
 The **Who can run it** column lists the Discord permission a member needs.
@@ -577,6 +605,8 @@ Run `>sync` afterwards if the update added or renamed a command.
 | `>` commands do nothing, but slash commands work | The Message Content intent is off. | Turn it on in the Developer Portal, then restart the bot. |
 | The bot replies "I don't have permission to do that" | The bot's role sits below the target member's role. | Move the bot's role higher in **Server Settings > Roles**. |
 | The bot replies "You don't have permission to do that" | Your account is missing the Discord permission the command needs. | Check the **Who can run it** column in [Commands](#commands), then grant that permission to one of your roles. |
+| The music commands don't exist, and the log says `ffmpeg isn't installed` | The bot can't find `ffmpeg`. | Rerun the installer, or install `ffmpeg` yourself, then restart the bot. |
+| Every YouTube song fails | YouTube changed and the installed yt-dlp is out of date. | In Docker, run `docker compose build --no-cache`, then `docker compose up -d`. Otherwise run `pip install --upgrade "yt-dlp[default,deno]"` with the `pip` in `.venv`, then restart the bot. |
 | `bad interpreter: /usr/bin/env bash^M` | The script has Windows line endings, usually from copying files instead of cloning. | Clone the repository with Git instead of copying it, or run `sed -i 's/\r$//' scripts/install.sh`. |
 | `running scripts is disabled on this system` | PowerShell's execution policy blocks the installer. | Start it with `powershell -ExecutionPolicy Bypass -File scripts\install.ps1`. |
 | `error: externally-managed-environment` | You ran `pip` outside the virtual environment. | Use `.venv/bin/pip`, or rerun `./scripts/install.sh`. |
@@ -622,6 +652,7 @@ Removing the bot from a server without deleting it: in Discord, open
 | `config.py` | Settings, read from the environment. |
 | `cogs/fun.py` | Commands available to everyone. |
 | `cogs/moderation.py` | Moderator commands. |
+| `cogs/music.py` | The music commands and the player behind them. |
 | `cogs/admin.py` | `status`, gated on the server owner. |
 | `cogs/listeners.py` | The owner's DM alerts. |
 | `cogs/owner.py` | `sync` and `reload`. |

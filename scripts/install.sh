@@ -282,9 +282,13 @@ compose_up() {
 # ------------------------------------------------------------------ main ----
 
 install_system_packages() {
+    local packages=(ca-certificates curl git)
+    # The Docker image carries its own ffmpeg, which the music commands need.
+    [ "$WITH_DOCKER" -eq 1 ] || packages+=(ffmpeg)
+
     step "Installing system packages"
     run "${SUDO[@]}" apt-get update
-    run "${SUDO[@]}" apt-get install -y ca-certificates curl git
+    run "${SUDO[@]}" apt-get install -y "${packages[@]}"
     ok "base packages present"
 }
 
