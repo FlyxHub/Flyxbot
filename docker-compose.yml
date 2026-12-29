@@ -21,7 +21,8 @@ services:
     # SIGKILLs the bot every time.
     init: true
 
-    # Nothing is written to disk, so the filesystem can stay read-only.
+    # Only the music cog writes anything, and only to /tmp, so the rest of the
+    # filesystem can stay read-only.
     read_only: true
     tmpfs:
       - /tmp

@@ -161,6 +161,22 @@ function Install-Python {
     Update-SessionPath
 }
 
+function Install-FFmpeg {
+    <#  The music commands need ffmpeg; without it the bot runs, minus those commands. #>
+    if (Get-Command 'ffmpeg.exe' -ErrorAction SilentlyContinue) {
+        Write-Ok 'ffmpeg is already installed'
+    } elseif (Get-Command 'winget.exe' -ErrorAction SilentlyContinue) {
+        Write-Step 'Installing ffmpeg via winget'
+        Invoke-Step -Exe 'winget.exe' -Arguments @(
+            'install', '--id', 'Gyan.FFmpeg', '--source', 'winget',
+            '--silent', '--accept-package-agreements', '--accept-source-agreements'
+        )
+        Update-SessionPath
+    } else {
+        Write-Warn 'Install ffmpeg and put it on PATH to use the music commands: https://ffmpeg.org/download.html'
+    }
+}
+
 # ------------------------------------------------------------------ main ----
 
 function New-Venv {
@@ -222,6 +238,7 @@ function Main {
     }
     Write-Ok "using Python $(Get-PythonVersion -Exe $python) at $python"
 
+    Install-FFmpeg
     New-Venv -Python $python
     Initialize-EnvFile
 
