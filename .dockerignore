@@ -14,6 +14,7 @@ Dockerfile
 docker-compose.yml
 scripts/
 CLAUDE.md
+Command Reference.md
 LICENSE
 README.md
 

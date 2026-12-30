@@ -13,3 +13,4 @@ venv/
 
 # Tooling
 .ruff_cache/
+.vs/

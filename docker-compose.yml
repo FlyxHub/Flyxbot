@@ -38,6 +38,6 @@ services:
         max-size: "10m"
         max-file: "3"
 
-# Holds everyone's XP. `docker compose down` keeps it; `down -v` deletes it.
+# Holds everyone's XP and Phoenem Wrapped's data. `docker compose down` keeps it; `down -v` deletes it.
 volumes:
   data:

@@ -35,10 +35,14 @@ class Settings:
     #: Channel Flashback reads from the first and posts to the second; off unless both are set.
     flashback_channel_id: int | None
     flashback_target_channel_id: int | None
-    #: IANA zone name for flashback's 9AM post and its day boundaries.
+    #: IANA zone name for flashback's 9AM post and day boundaries, and for Phoenem Wrapped.
     flashback_timezone: str
     #: The action log posts here and covers only this channel's server; off unless set.
     log_channel_id: int | None
+    #: Phoenem Wrapped covers members with this role, and counts who gets mentioned in this
+    #: channel; off unless both are set.
+    wrapped_role_id: int | None
+    wrapped_quotes_channel_id: int | None
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -54,6 +58,8 @@ class Settings:
             flashback_target_channel_id=_id("FLASHBACK_TARGET_CHANNEL_ID"),
             flashback_timezone=os.environ.get("FLASHBACK_TIMEZONE", "").strip() or "UTC",
             log_channel_id=_id("LOG_CHANNEL_ID"),
+            wrapped_role_id=_id("WRAPPED_ROLE_ID"),
+            wrapped_quotes_channel_id=_id("WRAPPED_QUOTES_CHANNEL_ID"),
         )
 
 

@@ -9,7 +9,7 @@ but works in any. The whole project is `bot.py`, `config.py`, and the cogs in `c
 There is no test suite; `ruff` is the only tooling (configured in `pyproject.toml`).
 Cogs with real logic carry a self-check instead: `python -m cogs.flashback`,
 `python -m cogs.music`, `python -m cogs.actionlog`,
-`python -m cogs.rolemenu`, `python -m cogs.levels`. It runs from a virtualenv on the host or in a container; both
+`python -m cogs.rolemenu`, `python -m cogs.moderation`, `python -m cogs.levels`, `python -m cogs.wrapped`. It runs from a virtualenv on the host or in a container; both
 paths are documented in `README.md`.
 
 See `README.md` for setup, required privileged intents, and the env-var table.
@@ -83,11 +83,13 @@ command out of every other guild, including for its owner. `status` checks for t
 guild's owner instead, because no Discord permission covers a bot's presence.
 
 `owner_user_id` names a user rather than anything inside a guild, so the bot works in
-any server with no setup beyond the invite. The two deliberate exceptions are Channel
+any server with no setup beyond the invite. The three deliberate exceptions are Channel
 Flashback (`cogs/flashback.py`) and the action log (`cogs/actionlog.py`): a scheduled task
 or a gateway event has no `ctx` to resolve a channel from, so theirs come from `.env`, and
 neither cog loads until they're set. The action log also ignores every server but its
-channel's own, so nothing leaks between servers. Don't add another setting that names a
+channel's own, so nothing leaks between servers. The third is Phoenem Wrapped
+(`cogs/wrapped.py`), which the owner asked to limit to one role in one server; it checks
+that role inside the command, not with `has_role`. Don't add another setting that names a
 role, channel, or guild without that same reason.
 
 **Command surface.** Prefix is `>` (or a bot mention) and nearly everything is a
@@ -124,10 +126,17 @@ which discord.py 2.7.1 sends silence with. yt-dlp's `deno` extra is the JavaScri
 runtime YouTube needs. ffmpeg is a system package: the Dockerfile and both
 installers add it, and the cog doesn't load without it.
 
-**Levels.** `cogs/levels.py` keeps XP in SQLite at `data/flyxbot.db`, the only thing the bot
-stores. The XP range, cooldown, and formula in `progress` match MEE6's, and members' XP was
+**Levels.** `cogs/levels.py` keeps XP in SQLite at `data/flyxbot.db`, the only file the
+bot keeps. The XP range, cooldown, and formula in `progress` match MEE6's, and members' XP was
 carried over from it, so changing the formula changes everyone's level. In the `systemd`
 unit, `ReadWritePaths` is what lets the bot write there; `ProtectHome` blocks it otherwise.
+
+**Phoenem Wrapped.** `cogs/wrapped.py` counts nothing live. `>wrapped scan` reads the year
+from Discord into the same database as levels, five channels at a time
+because Discord's limit is per channel. Each channel resumes from the last message read, so
+it has to keep reading oldest first. It stores everyone and filters by
+role when a card is made. It stores no message text; keep it that way. Quotes are counted
+from `raw_mentions`, because `mentions` includes whoever a reply pinged.
 
 **Role menus.** `cogs/rolemenu.py` stores nothing: a button's custom ID is `rolemenu:` plus
 the role's ID, so changing that prefix breaks every menu already posted. `check_can_offer`
@@ -135,7 +144,8 @@ is a security boundary: without it, anyone with Manage Roles could make a button
 above their own.
 
 **Adding a command** means dropping a `.py` file in `cogs/` with a `commands.Cog`
-subclass and an `async def setup(bot)`. No registration list to update.
+subclass and an `async def setup(bot)`. No registration list to update, but list the
+command in `Command Reference.md` and the README, along with any permission it checks.
 
 ## Conventions
 
@@ -152,7 +162,8 @@ subclass and an `async def setup(bot)`. No registration list to update.
 
 ## Git
 
-Work happens on `Dev`; `main` is what PRs target.
+Work happens on `Dev`; `main` is what PRs target. The live bot deploys from `main`. Deploy
+`Dev` only to test something, and put the bot back on `main` afterwards.
 
 **Commit continuously, not in one batch at the end.** Every completed unit of work is a
 commit, and the tree should import and pass `ruff check` at each one. Batching a whole

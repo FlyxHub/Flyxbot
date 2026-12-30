@@ -73,6 +73,20 @@ def add_xp(db: sqlite3.Connection, guild_id: int, user_id: int, amount: int) -> 
     return total
 
 
+def draw_avatar(card: Image.Image, avatar: bytes | None, box: tuple[int, int, int, int]) -> None:
+    """Draw an avatar in a circle, or a plain circle if there isn't one."""
+    if avatar is None:
+        ImageDraw.Draw(card).ellipse(box, CARD_TRACK)
+        return
+    size = (box[2] - box[0], box[3] - box[1])
+    picture = Image.open(io.BytesIO(avatar)).convert("RGBA").resize(size)
+    mask = Image.new("L", size)
+    ImageDraw.Draw(mask).ellipse((0, 0, size[0] - 1, size[1] - 1), 255)
+    # Pasting with the mask alone would turn a see-through avatar's background black.
+    backdrop = Image.new("RGBA", size, CARD_TRACK)
+    card.paste(Image.alpha_composite(backdrop, picture), box[:2], mask)
+
+
 def render_card(
     username: str, avatar: bytes | None, place: int, level: int, current: int, needed: int
 ) -> io.BytesIO:
@@ -94,17 +108,7 @@ def render_card(
     inner = (20 * s, 32 * s, card.width - 20 * s, card.height - 32 * s)
     draw.rounded_rectangle(inner, 8 * s, CARD_BACKGROUND)
 
-    circle = (44 * s, 61 * s, 204 * s, 221 * s)
-    if avatar is None:
-        draw.ellipse(circle, CARD_TRACK)
-    else:
-        size = (160 * s, 160 * s)
-        picture = Image.open(io.BytesIO(avatar)).convert("RGBA").resize(size)
-        mask = Image.new("L", size)
-        ImageDraw.Draw(mask).ellipse((0, 0, size[0] - 1, size[1] - 1), 255)
-        # Pasting with the mask alone would turn a see-through avatar's background black.
-        backdrop = Image.new("RGBA", size, CARD_TRACK)
-        card.paste(Image.alpha_composite(backdrop, picture), circle[:2], mask)
+    draw_avatar(card, avatar, (44 * s, 61 * s, 204 * s, 221 * s))
 
     # Right to left, because the numbers' widths decide where the labels go.
     x = 890.0
