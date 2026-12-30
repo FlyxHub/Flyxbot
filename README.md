@@ -91,7 +91,7 @@ The `permissions=271699030` value grants exactly what Flyxbot's commands need:
 | --- | --- |
 | View Channels, Send Messages, Read Message History | Every command |
 | Embed Links | `whois`, `av`, `quickpoll`, the DM alerts, and the action log |
-| Attach Files | `rank`, and the action log to keep a copy of deleted images |
+| Attach Files | `rank`, `wrapped`, and the action log to keep a copy of deleted images |
 | Add Reactions | `quickpoll` |
 | Kick Members | `kick`, `modroulette`, `roulette kick` |
 | Ban Members | `ban`, `unban`, `modroulette`, `roulette ban` |
@@ -355,8 +355,10 @@ Only `DISCORD_TOKEN` is required. Every other setting has a working default.
 | `OWNER_USER_ID` | `307688449811415041` | The user who receives DM alerts about edited and deleted messages that mention them. |
 | `FLASHBACK_CHANNEL_ID` | *(none)* | Channel Flashback reads old messages from this channel. |
 | `FLASHBACK_TARGET_CHANNEL_ID` | *(none)* | Channel Flashback posts to this channel. |
-| `FLASHBACK_TIMEZONE` | `UTC` | The timezone for Channel Flashback, for example `America/Chicago`. |
+| `FLASHBACK_TIMEZONE` | `UTC` | The timezone for Channel Flashback and Phoenem Wrapped, for example `America/Chicago`. |
 | `LOG_CHANNEL_ID` | *(none)* | The action log posts to this channel. |
+| `WRAPPED_ROLE_ID` | *(none)* | Phoenem Wrapped is for members with this role. |
+| `WRAPPED_QUOTES_CHANNEL_ID` | *(none)* | Phoenem Wrapped counts who gets quoted in this channel. |
 
 Every command works in any server as soon as the bot is invited - they all gate on
 Discord permissions and read their targets from the invocation. `OWNER_USER_ID`
@@ -386,6 +388,9 @@ older message that gets deleted, and it doesn't notice edits to one.
 > [!CAUTION]
 > The log includes messages deleted from private channels. Only let people see the
 > log channel if they may see every channel the bot can.
+
+**Phoenem Wrapped** is off until both `WRAPPED_*` settings are set. See
+[Phoenem Wrapped](#phoenem-wrapped) for how to use it.
 
 > [!TIP]
 > To find an ID, turn on **User Settings > Advanced > Developer Mode** in Discord.
@@ -544,7 +549,7 @@ bot can read. The bot congratulates them in that channel when they reach a new l
 Each server has its own XP. Members who leave drop off the leaderboard, but get their
 XP back if they return.
 
-The XP is in one SQLite file, `data/flyxbot.db`. With Docker it's in the
+The XP is in one SQLite file, `data/flyxbot.db`, along with Phoenem Wrapped's data. With Docker it's in the
 `flyxbot_data` volume. To back it up while the bot runs, don't copy the file; ask
 SQLite for a copy instead:
 
@@ -553,6 +558,28 @@ docker compose exec -T flyxbot python -c "import sqlite3; sqlite3.connect('data/
 docker compose exec -T flyxbot cat /tmp/backup.db > flyxbot-backup.db
 docker compose exec -T flyxbot rm /tmp/backup.db
 ```
+
+### Phoenem Wrapped
+
+A picture card that sums up the year. Only members with the role in `WRAPPED_ROLE_ID`
+can use these commands, get a card, or count towards the group's card.
+
+| Command | Description |
+| --- | --- |
+| `/wrapped me [member]` or `>wrapped [member]` | Shows a member's messages, busiest hour, top emoji, who they reply to most, and how many times they were quoted. Defaults to you. |
+| `wrapped everyone` | Shows the same for the whole group, with its most active and most quoted members. |
+
+Someone's quotes are the messages in `WRAPPED_QUOTES_CHANNEL_ID` that mention them. A
+message that mentions two people counts once for each.
+
+The numbers come from a scan, not from live counting, so the bot's owner has to run
+`>wrapped scan` first. It reads every channel and public thread the bot can read, which
+can take a while on a busy server. Run it again at any time to pick up newer messages;
+it carries on from where it stopped. Until the end of January the commands cover the
+year that just ended, so run it once more after New Year to include the last days.
+
+The scan covers everyone, so a member who gets the role later has a card right away. It
+stores who sent each message and when, its emoji, and who it replied to, but not the text.
 
 ### Music
 
@@ -626,6 +653,7 @@ These are text commands only. They have no slash equivalent.
 | --- | --- |
 | `>sync [*\|^\|!]` | Registers slash commands. See [Register the slash commands](#register-the-slash-commands). |
 | `>reload <extension>` | Reloads one cog without restarting, for example `>reload cogs.fun`. |
+| `>wrapped scan` | Reads the year's messages for [Phoenem Wrapped](#phoenem-wrapped). Only available when it's configured. |
 | `>flashback` | Runs today's Channel Flashback now instead of waiting for 9AM. Only available when Channel Flashback is configured. |
 
 ## Update to a new version
@@ -729,6 +757,7 @@ Removing the bot from a server without deleting it: in Discord, open
 | `cogs/actionlog.py` | The action log. |
 | `cogs/rolemenu.py` | The role menus. |
 | `cogs/levels.py` | XP, levels, and the leaderboard. |
+| `cogs/wrapped.py` | Phoenem Wrapped: the scan and the cards. |
 | `cogs/owner.py` | `sync` and `reload`. |
 | `scripts/` | The installers. |
 | `Dockerfile` | The two-stage build for the container image. |

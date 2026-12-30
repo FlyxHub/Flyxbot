@@ -9,18 +9,34 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
+import io
 import logging
 import re
 import sqlite3
 import time
-from collections.abc import AsyncIterator
+from collections import Counter
+from collections.abc import AsyncIterator, Collection
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+import aiohttp
 import discord
+from discord import app_commands
 from discord.ext import commands
+from PIL import Image, ImageDraw, ImageFont
 
 from cogs.flashback import TZ
-from cogs.levels import DB_PATH, open_db
+from cogs.levels import (
+    CARD_ACCENT,
+    CARD_BACKGROUND,
+    CARD_BORDER,
+    CARD_MUTED,
+    CARD_SCALE,
+    DB_PATH,
+    draw_avatar,
+    open_db,
+)
 from config import settings
 
 if TYPE_CHECKING:
@@ -30,6 +46,14 @@ log = logging.getLogger(__name__)
 
 #: How often a running scan updates its progress message.
 REPORT_SECONDS = 10
+
+CARD_SIZE = (934, 560)
+#: The hours that aren't the busiest one.
+CARD_BAR = "#5f6468"
+
+#: Discord's own emoji are drawn with Twemoji too.
+TWEMOJI_URL = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/72x72/{}.png"
+CUSTOM_EMOJI_URL = "https://cdn.discordapp.com/emojis/{}.png?size=96"
 
 #: One picture: a symbol with its skin tone and tags.
 _SYMBOL = (
@@ -109,6 +133,146 @@ def store(db: sqlite3.Connection, message: discord.Message) -> None:
     )
 
 
+@dataclass
+class Recap:
+    """What a year's messages add up to, for one member or for everyone."""
+
+    messages: int = 0
+    hours: list[int] = field(default_factory=lambda: [0] * 24)
+    emoji: Counter[str] = field(default_factory=Counter)
+    authors: Counter[int] = field(default_factory=Counter)
+    replied_to: Counter[int] = field(default_factory=Counter)
+    quoted: Counter[int] = field(default_factory=Counter)
+
+
+def summarize(path: Path | str, year: int, authors: Collection[int], group: set[int]) -> Recap:
+    """Add up the messages by ``authors``, counting only replies to and quotes of ``group``.
+
+    Meant for a thread, so it opens the database itself: SQLite connections can't be shared.
+    """
+    recap = Recap()
+    start, end = year_bounds(year)
+    marks = ", ".join("?" * len(authors))
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        for message_id, author, reply_to, emoji in db.execute(
+            "SELECT id, author_id, reply_to, emoji FROM wrapped_messages "
+            f"WHERE id >= ? AND id < ? AND author_id IN ({marks})",
+            (start, end, *authors),
+        ):
+            recap.messages += 1
+            recap.hours[discord.utils.snowflake_time(message_id).astimezone(TZ).hour] += 1
+            recap.emoji.update(emoji.split())
+            recap.authors[author] += 1
+            if reply_to in group:
+                recap.replied_to[reply_to] += 1
+        for user_id, count in db.execute(
+            "SELECT user_id, COUNT(*) FROM wrapped_quotes "
+            "WHERE message_id >= ? AND message_id < ? GROUP BY user_id ORDER BY user_id",
+            (start, end),
+        ):
+            if user_id in group:
+                recap.quoted[user_id] = count
+    return recap
+
+
+def hour_name(hour: int) -> str:
+    return f"{hour % 12 or 12} {'AM' if hour < 12 else 'PM'}"
+
+
+def counted(count: int, unit: str) -> str:
+    return f"{count:,} {unit}{'' if count == 1 else 's'}"
+
+
+async def fetch_emoji(emoji: str) -> bytes | None:
+    """The picture of an emoji from ``find_emoji``, or ``None`` if there isn't one."""
+    if emoji.isdecimal():
+        url = CUSTOM_EMOJI_URL.format(emoji)
+    else:
+        url = TWEMOJI_URL.format("-".join(f"{ord(char):x}" for char in emoji))
+    try:
+        async with (
+            aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session,
+            session.get(url) as response,
+        ):
+            return await response.read() if response.ok else None
+    except (aiohttp.ClientError, TimeoutError):
+        return None
+
+
+#: A label, a big value (bytes are a picture), and a smaller line under it.
+Tile = tuple[str, str | bytes, str]
+
+
+def render_recap(
+    name: str,
+    avatar: bytes | None,
+    year: int,
+    messages: int,
+    hours: list[int],
+    tiles: list[Tile],
+) -> io.BytesIO:
+    """Draw a recap card as a PNG."""
+    s = CARD_SCALE
+    card = Image.new("RGBA", (CARD_SIZE[0] * s, CARD_SIZE[1] * s))
+    draw = ImageDraw.Draw(card)
+
+    def text(
+        x: float, y: float, content: str, size: float, fill: str, anchor: str, width: float
+    ) -> None:
+        """Draw text on the baseline ``y``, shrunk until it's no wider than ``width``."""
+        while draw.textlength(content, ImageFont.load_default(size * s)) > width * s:
+            size -= 1
+        draw.text((x * s, y * s), content, fill, ImageFont.load_default(size * s), anchor)
+
+    draw.rounded_rectangle((0, 0, card.width - 1, card.height - 1), 12 * s, CARD_BORDER)
+    inner = (20 * s, 20 * s, card.width - 20 * s, card.height - 20 * s)
+    draw.rounded_rectangle(inner, 8 * s, CARD_BACKGROUND)
+
+    draw_avatar(card, avatar, (44 * s, 44 * s, 144 * s, 144 * s))
+    text(168, 88, name, 38, "white", "ls", 440)
+    text(168, 124, f"PHOENEM WRAPPED {year}", 22, CARD_ACCENT, "ls", 440)
+    text(890, 100, f"{messages:,}", 62, "white", "rs", 260)
+    text(890, 128, "MESSAGE" if messages == 1 else "MESSAGES", 18, CARD_MUTED, "rs", 260)
+
+    text(44, 190, "MESSAGES BY HOUR", 16, CARD_MUTED, "ls", 400)
+    left, base, height, slot = 44, 346, 130, 846 / 24
+    busiest = hours.index(max(hours))
+    for hour, count in enumerate(hours):
+        x = left + hour * slot
+        if count:
+            # Rounded at the top only, and tall enough to see.
+            top = base - max(4, height * count / max(hours))
+            draw.rounded_rectangle(
+                ((x + 2) * s, top * s, (x + slot - 2) * s, base * s),
+                4 * s,
+                CARD_ACCENT if hour == busiest else CARD_BAR,
+                corners=(True, True, False, False),
+            )
+        if hour % 6 == 0:
+            text(x + slot / 2, base + 26, hour_name(hour), 16, CARD_MUTED, "ms", 80)
+    draw.line((left * s, base * s, (left + 846) * s, base * s), CARD_BAR, s)
+
+    width = 846 / len(tiles)
+    for n, (label, value, note) in enumerate(tiles):
+        x = left + n * width
+        text(x, 420, label, 16, CARD_MUTED, "ls", width - 16)
+        if isinstance(value, bytes):
+            picture = Image.open(io.BytesIO(value)).convert("RGBA")
+            picture.thumbnail((44 * s, 44 * s), Image.Resampling.LANCZOS)
+            # Emoji come smaller than this; thumbnail only ever shrinks.
+            scale = 44 * s / max(picture.size)
+            picture = picture.resize([round(side * scale) for side in picture.size])
+            card.alpha_composite(picture, (round(x * s), 432 * s))
+        else:
+            text(x, 466, value, 34, "white", "ls", width - 16)
+        text(x, 500, note, 18, CARD_MUTED, "ls", width - 16)
+
+    buffer = io.BytesIO()
+    card.resize(CARD_SIZE, Image.Resampling.LANCZOS).save(buffer, "PNG")
+    buffer.seek(0)
+    return buffer
+
+
 async def readable_channels(
     guild: discord.Guild, since: dt.datetime, skipped: list[discord.abc.GuildChannel]
 ) -> AsyncIterator[discord.abc.MessageableChannel]:
@@ -147,12 +311,93 @@ class Wrapped(commands.Cog):
     async def cog_unload(self) -> None:
         self.db.close()
 
-    @commands.group(invoke_without_command=True)
-    @commands.guild_only()
-    async def wrapped(self, ctx: commands.Context) -> None:
-        """Phoenem Wrapped"""
+    def phoenem(self, ctx: commands.Context) -> dict[int, discord.Member]:
+        """Everyone with the role by ID, after checking that whoever is asking has it too."""
+        role = ctx.guild.get_role(settings.wrapped_role_id)
+        members = {m.id: m for m in role.members if not m.bot} if role else {}
+        if ctx.author.id not in members:
+            raise commands.UserInputError(
+                "Phoenem Wrapped is only for members with the Phoenem role."
+            )
+        return members
 
-    @wrapped.command()
+    async def send_recap(
+        self,
+        ctx: commands.Context,
+        members: dict[int, discord.Member],
+        member: discord.Member | None = None,
+    ) -> None:
+        """Post the card for one member, or for everyone if there isn't one."""
+        # Everything below can outlast the three seconds Discord allows a slash command.
+        await ctx.defer()
+        year = current_year(dt.datetime.now(TZ))
+        authors = [member.id] if member else list(members)
+        recap = await asyncio.to_thread(summarize, DB_PATH, year, authors, set(members))
+        if not recap.messages:
+            who = f"{member.display_name} has" if member else "Phoenem has"
+            raise commands.UserInputError(
+                f"{who} no messages from {year} yet. The bot's owner may need to run a scan."
+            )
+
+        def top_member(label: str, counts: Counter[int], unit: str) -> Tile:
+            if not counts:
+                return label, "Nobody", ""
+            user_id, count = counts.most_common(1)[0]
+            # Usernames, not display names: the built-in font has no emoji or fancy letters.
+            return label, members[user_id].name, counted(count, unit)
+
+        busiest = recap.hours.index(max(recap.hours))
+        emoji_tile: Tile = ("TOP EMOJI", "None", "")
+        if recap.emoji:
+            emoji, count = recap.emoji.most_common(1)[0]
+            picture = await fetch_emoji(emoji)
+            emoji_tile = ("TOP EMOJI", picture or "?", f"in {counted(count, 'message')}")
+        tiles: list[Tile] = [
+            ("BUSIEST HOUR", hour_name(busiest), counted(recap.hours[busiest], "message")),
+            emoji_tile,
+        ]
+        if member:
+            tiles.append(top_member("REPLIES MOST TO", recap.replied_to, "time"))
+            tiles.append(("TIMES QUOTED", f"{recap.quoted[member.id]:,}", "in #quotes"))
+        else:
+            tiles.append(top_member("MOST ACTIVE", recap.authors, "message"))
+            tiles.append(top_member("MOST QUOTED", recap.quoted, "time"))
+
+        asset = member.display_avatar if member else ctx.guild.icon
+        avatar = None
+        if asset:
+            with contextlib.suppress(discord.HTTPException):
+                avatar = await asset.replace(size=256, format="png").read()
+        card = await asyncio.to_thread(
+            render_recap,
+            member.name if member else "Everyone",
+            avatar,
+            year,
+            recap.messages,
+            recap.hours,
+            tiles,
+        )
+        await ctx.send(file=discord.File(card, "wrapped.png"))
+
+    @commands.hybrid_group(fallback="me", invoke_without_command=True)
+    @commands.guild_only()
+    @commands.bot_has_permissions(attach_files=True)
+    @app_commands.describe(member="Whose recap to show. Defaults to you.")
+    async def wrapped(self, ctx: commands.Context, member: discord.Member | None = None) -> None:
+        """Shows a member's Phoenem Wrapped for the year"""
+        members = self.phoenem(ctx)
+        member = member or ctx.author
+        if member.id not in members:
+            raise commands.UserInputError(f"{member.display_name} doesn't have the Phoenem role.")
+        await self.send_recap(ctx, members, member)
+
+    @wrapped.command(description="Shows Phoenem Wrapped for the whole group.")
+    @commands.guild_only()
+    @commands.bot_has_permissions(attach_files=True)
+    async def everyone(self, ctx: commands.Context) -> None:
+        await self.send_recap(ctx, self.phoenem(ctx))
+
+    @wrapped.command(with_app_command=False)
     @commands.guild_only()
     @commands.is_owner()
     async def scan(self, ctx: commands.Context) -> None:
@@ -227,8 +472,9 @@ async def setup(bot: Flyxbot) -> None:
 
 
 if __name__ == "__main__":
+    import tempfile
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock, Mock
+    from unittest.mock import AsyncMock, Mock, patch
 
     assert find_emoji("no emoji: 12, #1, :)") == set()
     assert find_emoji("\U0001f602\U0001f602 <:pog:123> <a:dance:456>") == {
@@ -347,6 +593,77 @@ if __name__ == "__main__":
         await cog.run_scan(ctx)
         assert "quote counts are wrong" in ctx.send.await_args.args[0]
 
+    async def cards() -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.db"
+            db = open_db(path)
+            create_tables(db)
+            # 10 and 11 have the role; 12 doesn't, so nothing of theirs may show up.
+            one_am = START + (3_600_000 << 22)
+            db.executemany(
+                "INSERT INTO wrapped_messages VALUES (?, ?, ?, ?, ?)",
+                [
+                    (CHAT, START - 1, 10, None, "old"),
+                    (CHAT, START, 10, 12, "a"),
+                    (CHAT, one_am, 10, 11, "a b"),
+                    (CHAT, one_am + 1, 10, 12, ""),
+                    (CHAT, one_am + 2, 11, 10, "b"),
+                    (CHAT, one_am + 3, 12, 10, "c"),
+                    (CHAT, END, 10, None, "new"),
+                ],
+            )
+            db.executemany(
+                "INSERT INTO wrapped_quotes VALUES (?, ?)",
+                [(START - 1, 10), (START, 10), (START, 11), (START + 1, 10), (START + 2, 12)],
+            )
+            mine = summarize(path, YEAR, [10], {10, 11})
+            assert (mine.messages, mine.hours[:3]) == (3, [1, 2, 0])
+            assert mine.emoji == {"a": 2, "b": 1}
+            assert mine.replied_to == {11: 1}, "counted a reply to someone without the role"
+            assert mine.quoted == {10: 2, 11: 1}
+            everyone = summarize(path, YEAR, [10, 11], {10, 11})
+            assert everyone.authors == {10: 3, 11: 1}
+
+            def person(id: int, name: str) -> Mock:
+                avatar = Mock()
+                avatar.replace.return_value.read = AsyncMock(return_value=None)
+                member = Mock(spec=discord.Member, id=id, bot=False, display_avatar=avatar)
+                member.name = member.display_name = name
+                return member
+
+            # The longest username Discord allows still has to fit.
+            ten, eleven, outsider = person(10, "w" * 32), person(11, "eleven"), person(12, "x")
+            role = Mock(members=[ten, eleven])
+            guild = Mock(spec=discord.Guild, icon=None, get_role={ROLE: role}.get)
+            cog = Wrapped(None, db)
+
+            async def run(command: str, author: Mock, *args: Mock) -> Image.Image:
+                ctx = Mock(guild=guild, author=author, defer=AsyncMock(), send=AsyncMock())
+                await getattr(cog, command).callback(cog, ctx, *args)
+                return Image.open(ctx.send.await_args.kwargs["file"].fp)
+
+            with (
+                patch(f"{__name__}.DB_PATH", path),
+                patch(f"{__name__}.fetch_emoji", AsyncMock(return_value=None)),
+            ):
+                assert (await run("wrapped", ten)).size == CARD_SIZE
+                assert (await run("wrapped", ten, eleven)).size == CARD_SIZE
+                assert (await run("everyone", eleven)).size == CARD_SIZE
+                for command, author, *args in (
+                    ("wrapped", outsider),
+                    ("wrapped", outsider, ten),
+                    ("wrapped", ten, outsider),
+                    ("everyone", outsider),
+                ):
+                    try:
+                        await run(command, author, *args)
+                    except commands.UserInputError as exc:
+                        assert "Phoenem role" in str(exc)
+                    else:
+                        raise AssertionError(f"{command} worked without the role")
+            db.close()
+
     settings = SimpleNamespace(wrapped_role_id=ROLE, wrapped_quotes_channel_id=QUOTES)
     asyncio.run(scenario())
+    asyncio.run(cards())
     print("ok")
