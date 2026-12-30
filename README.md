@@ -566,7 +566,7 @@ can use these commands, get a card, or count towards the group's card.
 
 | Command | Description |
 | --- | --- |
-| `/wrapped me [member]` or `>wrapped [member]` | Shows a member's messages, busiest day and hour, top emoji, who they reply to most, how many times they were quoted, and their share of the year's quotes. Defaults to you. |
+| `/wrapped me [member]` or `>wrapped [member]` | Shows a member's messages, busiest day and hour, words typed, who they reply to most, how many times they were quoted, and their share of the year's quotes. Defaults to you. |
 | `wrapped everyone` | Shows the whole group's year, with its most active and most quoted members. |
 
 Someone's quotes are the messages in `WRAPPED_QUOTES_CHANNEL_ID` that mention them. A
@@ -580,7 +580,8 @@ it carries on from where it stopped. Until the end of January the commands cover
 year that just ended, so run it once more after New Year to include the last days.
 
 The scan covers everyone, so a member who gets the role later has a card right away. It
-stores who sent each message and when, its emoji, and who it replied to, but not the text.
+stores who sent each message and when, how many words it had, and who it replied to, but
+not the text. Links, mentions, and emoji don't count as words.
 
 ### Music
 

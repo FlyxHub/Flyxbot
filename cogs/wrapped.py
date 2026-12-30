@@ -1,7 +1,8 @@
 """Phoenem Wrapped: a yearly recap for members with the Phoenem role.
 
 The owner's ``>wrapped scan`` reads the year's messages once and keeps what the recap
-counts. It never stores what anyone wrote, only who, when, the emoji, and who they replied to.
+counts. It never stores what anyone wrote, only who, when, how many words, and who they
+replied to.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -61,32 +61,35 @@ BLOCKS = (
 #: The hours that aren't the busiest one.
 BAR = "#7b7285"
 
-#: Discord's own emoji are drawn with Twemoji too.
-TWEMOJI_URL = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/72x72/{}.png"
-CUSTOM_EMOJI_URL = "https://cdn.discordapp.com/emojis/{}.png?size=96"
-
-#: One picture: a symbol with its skin tone and tags.
-_SYMBOL = (
-    r"[\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\U0001F000-\U0001FAFF]"
-    r"[\uFE0F\U0001F3FB-\U0001F3FF]*[\U000E0020-\U000E007F]*"
-)
-#: A custom emoji (its ID is the group), a flag, a keycap, or symbols joined into one emoji.
-EMOJI = re.compile(
-    r"<a?:\w+:(\d+)>"
-    r"|[\U0001F1E6-\U0001F1FF]{2}"
-    r"|[0-9#*]\uFE0F?\u20E3"
-    rf"|{_SYMBOL}(?:\u200D{_SYMBOL})*"
+#: Word counts are the commonly published ones. Shortest first.
+BOOKS = (
+    ("The Cat in the Hat", 1_626),
+    ("The Little Prince", 16_535),
+    ("Animal Farm", 29_966),
+    ("The Great Gatsby", 47_094),
+    ("The Hobbit", 95_356),
+    ("Dracula", 160_000),
+    ("Moby-Dick", 209_117),
+    ("The Lord of the Rings", 481_103),
+    ("War and Peace", 587_287),
+    ("all of Harry Potter", 1_084_170),
 )
 
 
-def find_emoji(content: str) -> set[str]:
-    """Every emoji in a message, once each, with custom ones as their ID."""
-    found = set()
-    for match in EMOJI.finditer(content):
-        emoji = match[1] or match[0]
-        # Whether a plain emoji carries this invisible mark depends on the device that sent it.
-        found.add(emoji if "\u200d" in emoji else emoji.replace("\ufe0f", ""))
-    return found
+def count_words(content: str) -> int:
+    """How many words someone typed, leaving out links, mentions, and custom emoji."""
+    typed = re.sub(r"https?://\S+|<[^<>\s]+>", " ", content)
+    return sum(any(char.isalnum() for char in word) for word in typed.split())
+
+
+def compare_to_book(words: int) -> str:
+    """How a number of words compares to the longest book it reaches."""
+    title, length = next((book for book in reversed(BOOKS) if words >= book[1]), BOOKS[0])
+    if words < length:
+        # Never 100%, which would claim a book they haven't finished.
+        return f"{100 * words // length}% of {title}"
+    times = f"{words / length:.1f}"
+    return f"as long as {title}" if times == "1.0" else f"{times}x {title}"
 
 
 def current_year(now: dt.datetime) -> int:
@@ -106,7 +109,7 @@ def create_tables(db: sqlite3.Connection) -> None:
     db.execute(
         "CREATE TABLE IF NOT EXISTS wrapped_messages ("
         "channel_id INTEGER, id INTEGER, author_id INTEGER NOT NULL, reply_to INTEGER, "
-        "emoji TEXT NOT NULL, PRIMARY KEY (channel_id, id)) WITHOUT ROWID"
+        "words INTEGER NOT NULL, PRIMARY KEY (channel_id, id)) WITHOUT ROWID"
     )
     db.execute(
         "CREATE TABLE IF NOT EXISTS wrapped_quotes ("
@@ -138,7 +141,7 @@ def store(db: sqlite3.Connection, message: discord.Message) -> None:
             message.id,
             author.id,
             reply_to,
-            " ".join(sorted(find_emoji(message.content))),
+            count_words(message.content),
         ),
     )
 
@@ -150,7 +153,7 @@ class Recap:
     messages: int = 0
     hours: list[int] = field(default_factory=lambda: [0] * 24)
     days: Counter[dt.date] = field(default_factory=Counter)
-    emoji: Counter[str] = field(default_factory=Counter)
+    words: int = 0
     authors: Counter[int] = field(default_factory=Counter)
     replied_to: Counter[int] = field(default_factory=Counter)
     quoted: Counter[int] = field(default_factory=Counter)
@@ -167,8 +170,8 @@ def summarize(path: Path | str, year: int, authors: Collection[int], group: set[
     start, end = year_bounds(year)
     marks = ", ".join("?" * len(authors))
     with contextlib.closing(sqlite3.connect(path)) as db:
-        for message_id, author, reply_to, emoji in db.execute(
-            "SELECT id, author_id, reply_to, emoji FROM wrapped_messages "
+        for message_id, author, reply_to, words in db.execute(
+            "SELECT id, author_id, reply_to, words FROM wrapped_messages "
             f"WHERE id >= ? AND id < ? AND author_id IN ({marks})",
             (start, end, *authors),
         ):
@@ -176,7 +179,7 @@ def summarize(path: Path | str, year: int, authors: Collection[int], group: set[
             sent = discord.utils.snowflake_time(message_id).astimezone(TZ)
             recap.hours[sent.hour] += 1
             recap.days[sent.date()] += 1
-            recap.emoji.update(emoji.split())
+            recap.words += words
             recap.authors[author] += 1
             if reply_to in group:
                 recap.replied_to[reply_to] += 1
@@ -209,24 +212,8 @@ def counted(count: int, unit: str) -> str:
     return f"{count:,} {unit}{'' if count == 1 else 's'}"
 
 
-async def fetch_emoji(emoji: str) -> bytes | None:
-    """The picture of an emoji from ``find_emoji``, or ``None`` if there isn't one."""
-    if emoji.isdecimal():
-        url = CUSTOM_EMOJI_URL.format(emoji)
-    else:
-        url = TWEMOJI_URL.format("-".join(f"{ord(char):x}" for char in emoji))
-    try:
-        async with (
-            aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session,
-            session.get(url) as response,
-        ):
-            return await response.read() if response.ok else None
-    except (aiohttp.ClientError, TimeoutError):
-        return None
-
-
-#: A label, a big value (bytes are a picture), and a smaller line under it.
-Tile = tuple[str, str | bytes, str]
+#: A label, a big value, and a smaller line under it.
+Tile = tuple[str, str, str]
 
 
 def render_recap(
@@ -312,13 +299,7 @@ def render_recap(
         y = 392 + n // 3 * (height + gap)
         block(x, y, width, height, fill)
         text(x + 24, y + 38, label, 20, soft, width - 48)
-        if isinstance(value, bytes):
-            picture = Image.open(io.BytesIO(value)).convert("RGBA")
-            scale = 58 * s / max(picture.size)
-            picture = picture.resize([round(side * scale) for side in picture.size])
-            card.alpha_composite(picture, (round((x + 24) * s), round((y + 50) * s)))
-        else:
-            text(x + 24, y + 101, value, 58, strong, width - 48)
+        text(x + 24, y + 101, value, 58, strong, width - 48)
         text(x + 24, y + 137, note, 22, soft, width - 48, bold=False)
 
     buffer = io.BytesIO()
@@ -402,15 +383,10 @@ class Wrapped(commands.Cog):
 
         busiest = recap.hours.index(max(recap.hours))
         day, on_day = recap.days.most_common(1)[0]
-        emoji_tile: Tile = ("TOP EMOJI", "None", "")
-        if recap.emoji:
-            emoji, count = recap.emoji.most_common(1)[0]
-            picture = await fetch_emoji(emoji)
-            emoji_tile = ("TOP EMOJI", picture or "?", f"in {counted(count, 'message')}")
         tiles: list[Tile] = [
             ("BUSIEST DAY", f"{day:%b} {day.day}", f"{counted(on_day, 'message')} in one day"),
             ("BUSIEST HOUR", hour_name(busiest), counted(recap.hours[busiest], "message")),
-            emoji_tile,
+            ("WORDS TYPED", f"{recap.words:,}", compare_to_book(recap.words)),
         ]
         if member:
             quoted = recap.quoted[member.id]
@@ -539,23 +515,17 @@ if __name__ == "__main__":
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock, patch
 
-    assert find_emoji("no emoji: 12, #1, :)") == set()
-    assert find_emoji("\U0001f602\U0001f602 <:pog:123> <a:dance:456>") == {
-        "\U0001f602",
-        "123",
-        "456",
-    }
-    assert find_emoji("\u2764\ufe0f") == find_emoji("\u2764") == {"\u2764"}
-    # A flag, a keycap, a skin tone, and joined symbols are each one emoji.
-    for whole in (
-        "\U0001f1fa\U0001f1f8",
-        "1\u20e3",
-        "\U0001f44d\U0001f3fd",
-        "\u2764\ufe0f\u200d\U0001f525",
-        "\U0001f468\u200d\U0001f469\u200d\U0001f467",
-    ):
-        assert find_emoji(f"a{whole}b") == {whole}, ascii(whole)
-
+    assert count_words("") == count_words("<:pog:1> \U0001f602 <@10> - https://a.b/c") == 0
+    assert count_words("don't stop, <@10>! see https://a.b/c?d=e ok<:pog:123>ok 100%") == 6
+    assert [compare_to_book(n) for n in (0, 1_625, 1_626, 14_634, 48_210, 3_252_510)] == [
+        "0% of The Cat in the Hat",
+        "99% of The Cat in the Hat",
+        "as long as The Cat in the Hat",
+        "9.0x The Cat in the Hat",
+        "as long as The Great Gatsby",
+        "3.0x all of Harry Potter",
+    ]
+    assert [length for _, length in BOOKS] == sorted(length for _, length in BOOKS)
     assert [share(*n) for n in ((0, 0), (1, 3), (1, 5000), (3, 3))] == [
         "0.0%",
         "33.3%",
@@ -642,11 +612,11 @@ if __name__ == "__main__":
         assert "7 messages in 2 channels" in summary, summary
         assert "1 channel(s)" in summary and "quote counts" not in summary, summary
 
-        rows = "SELECT id, author_id, reply_to, emoji FROM wrapped_messages WHERE channel_id = ?"
+        rows = "SELECT id, author_id, reply_to, words FROM wrapped_messages WHERE channel_id = ?"
         assert db.execute(rows, (CHAT,)).fetchall() == [
-            (START + 1, 10, None, ""),
-            (START + 2, 11, 10, "\U0001f602"),
-            (START + 3, 10, None, ""),
+            (START + 1, 10, None, 1),
+            (START + 2, 11, 10, 0),
+            (START + 3, 10, None, 3),
         ]
         quoted = "SELECT user_id, COUNT(*) FROM wrapped_quotes GROUP BY user_id"
         assert db.execute(quoted).fetchall() == [(10, 2), (11, 1)]
@@ -673,13 +643,13 @@ if __name__ == "__main__":
             db.executemany(
                 "INSERT INTO wrapped_messages VALUES (?, ?, ?, ?, ?)",
                 [
-                    (CHAT, START - 1, 10, None, "old"),
-                    (CHAT, START, 10, 12, "a"),
-                    (CHAT, one_am, 10, 11, "a b"),
-                    (CHAT, one_am + 1, 10, 12, ""),
-                    (CHAT, one_am + 2, 11, 10, "b"),
-                    (CHAT, one_am + 3, 12, 10, "c"),
-                    (CHAT, END, 10, None, "new"),
+                    (CHAT, START - 1, 10, None, 100),
+                    (CHAT, START, 10, 12, 1),
+                    (CHAT, one_am, 10, 11, 2),
+                    (CHAT, one_am + 1, 10, 12, 0),
+                    (CHAT, one_am + 2, 11, 10, 1),
+                    (CHAT, one_am + 3, 12, 10, 1),
+                    (CHAT, END, 10, None, 100),
                 ],
             )
             db.executemany(
@@ -688,7 +658,7 @@ if __name__ == "__main__":
             )
             mine = summarize(path, YEAR, [10], {10, 11})
             assert (mine.messages, mine.hours[:3]) == (3, [1, 2, 0])
-            assert mine.emoji == {"a": 2, "b": 1}
+            assert mine.words == 3
             assert mine.replied_to == {11: 1}, "counted a reply to someone without the role"
             assert mine.quoted == {10: 2, 11: 1}
             assert mine.quotes == 3, "a quote of two people is one quote"
@@ -714,10 +684,7 @@ if __name__ == "__main__":
                 await getattr(cog, command).callback(cog, ctx, *args)
                 return Image.open(ctx.send.await_args.kwargs["file"].fp)
 
-            with (
-                patch(f"{__name__}.DB_PATH", path),
-                patch(f"{__name__}.fetch_emoji", AsyncMock(return_value=None)),
-            ):
+            with patch(f"{__name__}.DB_PATH", path):
                 assert (await run("wrapped", ten)).size == CARD_SIZE
                 assert (await run("wrapped", ten, eleven)).size == CARD_SIZE
                 assert (await run("everyone", eleven)).size == CARD_SIZE
