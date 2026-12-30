@@ -144,7 +144,8 @@ is a security boundary: without it, anyone with Manage Roles could make a button
 above their own.
 
 **Adding a command** means dropping a `.py` file in `cogs/` with a `commands.Cog`
-subclass and an `async def setup(bot)`. No registration list to update.
+subclass and an `async def setup(bot)`. No registration list to update, but list the
+command in `Command Reference.md` and the README, along with any permission it checks.
 
 ## Conventions
 

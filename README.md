@@ -520,7 +520,8 @@ If every slash command shows up twice, run `>sync ^` and then `>sync`.
 
 ## Command reference
 
-Run each of these as `>command` or `/command`.
+Run each of these as `>command` or `/command`. For every command's permissions in one
+place, see the [command reference](Command%20Reference.md).
 
 ### Everyone
 
