@@ -6,7 +6,9 @@ over from it gives everyone the level they already had.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import io
 import random
 import sqlite3
 from pathlib import Path
@@ -15,6 +17,7 @@ from typing import TYPE_CHECKING
 import discord
 from discord import app_commands
 from discord.ext import commands
+from PIL import Image, ImageDraw, ImageFont
 
 if TYPE_CHECKING:
     from bot import Flyxbot
@@ -25,6 +28,15 @@ XP_PER_MESSAGE = (15, 25)
 #: Only one message in this many seconds earns XP, so spamming doesn't pay.
 COOLDOWN_SECONDS = 60
 PAGE_SIZE = 10
+
+CARD_SIZE = (934, 282)
+#: Pillow doesn't smooth the edges of shapes, so cards are drawn this much larger and shrunk.
+CARD_SCALE = 2
+CARD_BORDER = "#23272a"
+CARD_BACKGROUND = "#090a0b"
+CARD_ACCENT = "#62d3f5"
+CARD_TRACK = "#484b4e"
+CARD_MUTED = "#8b8f94"
 
 
 def progress(xp: int) -> tuple[int, int, int]:
@@ -59,6 +71,64 @@ def add_xp(db: sqlite3.Connection, guild_id: int, user_id: int, amount: int) -> 
         (guild_id, user_id, amount),
     ).fetchone()
     return total
+
+
+def render_card(
+    username: str, avatar: bytes | None, place: int, level: int, current: int, needed: int
+) -> io.BytesIO:
+    """Draw a member's rank card as a PNG."""
+    s = CARD_SCALE
+    card = Image.new("RGBA", (CARD_SIZE[0] * s, CARD_SIZE[1] * s))
+    draw = ImageDraw.Draw(card)
+
+    def text(x: float, y: float, content: str, size: float, fill: str, anchor: str) -> float:
+        """Draw text on the baseline ``y`` and return its width."""
+        font = ImageFont.load_default(size * s)
+        draw.text((x * s, y * s), content, fill, font, anchor)
+        return draw.textlength(content, font) / s
+
+    def bar(x0: float, x1: float, fill: str) -> None:
+        draw.rounded_rectangle((x0 * s, 188 * s, x1 * s, 226 * s), 19 * s, fill)
+
+    draw.rounded_rectangle((0, 0, card.width - 1, card.height - 1), 12 * s, CARD_BORDER)
+    inner = (20 * s, 32 * s, card.width - 20 * s, card.height - 32 * s)
+    draw.rounded_rectangle(inner, 8 * s, CARD_BACKGROUND)
+
+    circle = (44 * s, 61 * s, 204 * s, 221 * s)
+    if avatar is None:
+        draw.ellipse(circle, CARD_TRACK)
+    else:
+        size = (160 * s, 160 * s)
+        picture = Image.open(io.BytesIO(avatar)).convert("RGBA").resize(size)
+        mask = Image.new("L", size)
+        ImageDraw.Draw(mask).ellipse((0, 0, size[0] - 1, size[1] - 1), 255)
+        # Pasting with the mask alone would turn a see-through avatar's background black.
+        backdrop = Image.new("RGBA", size, CARD_TRACK)
+        card.paste(Image.alpha_composite(backdrop, picture), circle[:2], mask)
+
+    # Right to left, because the numbers' widths decide where the labels go.
+    x = 890.0
+    x -= text(x, 108, str(level), 62, CARD_ACCENT, "rs") + 8
+    x -= text(x, 108, "LEVEL", 26, CARD_ACCENT, "rs") + 20
+    x -= text(x, 108, f"#{place}", 62, "white", "rs") + 8
+    text(x, 108, "RANK", 26, "white", "rs")
+
+    x = 890.0
+    x -= text(x, 170, f" / {needed:,} XP", 26, CARD_MUTED, "rs")
+    x -= text(x, 170, f"{current:,}", 26, "white", "rs") + 20
+    name_size = 38.0
+    while draw.textlength(username, ImageFont.load_default(name_size * s)) / s > x - 240:
+        name_size -= 2
+    text(240, 170, username, name_size, "white", "ls")
+
+    bar(232, 890, CARD_TRACK)
+    # Never narrower than its own rounded ends.
+    bar(232, 232 + max(38, 658 * current / needed), CARD_ACCENT)
+
+    buffer = io.BytesIO()
+    card.resize(CARD_SIZE, Image.Resampling.LANCZOS).save(buffer, "PNG")
+    buffer.seek(0)
+    return buffer
 
 
 class Levels(commands.Cog):
@@ -103,6 +173,7 @@ class Levels(commands.Cog):
 
     @commands.hybrid_command()
     @commands.guild_only()
+    @commands.bot_has_permissions(attach_files=True)
     @app_commands.describe(member="Whose rank to show. Defaults to you.")
     async def rank(self, ctx: commands.Context, member: discord.Member | None = None) -> None:
         """Shows a member's level and rank"""
@@ -112,15 +183,16 @@ class Levels(commands.Cog):
         if not place:
             raise commands.UserInputError(f"{member.display_name} hasn't earned any XP yet.")
 
-        xp = standings[place - 1][1]
-        level, current, needed = progress(xp)
-        embed = discord.Embed(
-            title=f"Level {level}", description=f"{current:,} / {needed:,} XP to level {level + 1}"
+        # Fetching the avatar can outlast the three seconds Discord allows a slash command.
+        await ctx.defer()
+        avatar = None
+        with contextlib.suppress(discord.HTTPException):
+            avatar = await member.display_avatar.replace(size=256, format="png").read()
+        # The username, not the display name: the built-in font has no emoji or fancy letters.
+        card = await asyncio.to_thread(
+            render_card, member.name, avatar, place, *progress(standings[place - 1][1])
         )
-        embed.set_author(name=member.display_name, icon_url=member.display_avatar.url)
-        embed.add_field(name="Rank", value=f"#{place}")
-        embed.add_field(name="Total XP", value=f"{xp:,}")
-        await ctx.send(embed=embed)
+        await ctx.send(file=discord.File(card, "rank.png"))
 
     @commands.hybrid_command()
     @commands.guild_only()
@@ -151,7 +223,6 @@ async def setup(bot: Flyxbot) -> None:
 
 
 if __name__ == "__main__":
-    import asyncio
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock, patch
 
@@ -210,4 +281,11 @@ if __name__ == "__main__":
         add_xp(db, 4, user_id, xp)
     standings = Levels(None, db).standings(SimpleNamespace(id=4, get_member=members.get))
     assert [(m.id, xp) for m, xp in standings] == [(3, 70), (1, 50)], "2 has left the server"
+
+    # The longest username Discord allows, next to the widest numbers, still has to fit.
+    avatar = io.BytesIO()
+    Image.new("P", (16, 16)).save(avatar, "PNG")
+    for picture in (None, avatar.getvalue()):
+        card = Image.open(render_card("w" * 32, picture, 9999, 386, 764224, 764380))
+        assert card.size == CARD_SIZE
     print("ok")

@@ -91,7 +91,7 @@ The `permissions=271699030` value grants exactly what Flyxbot's commands need:
 | --- | --- |
 | View Channels, Send Messages, Read Message History | Every command |
 | Embed Links | `whois`, `av`, `quickpoll`, the DM alerts, and the action log |
-| Attach Files | The action log, to keep a copy of deleted images |
+| Attach Files | `rank`, and the action log to keep a copy of deleted images |
 | Add Reactions | `quickpoll` |
 | Kick Members | `kick`, `modroulette`, `roulette kick` |
 | Ban Members | `ban`, `unban`, `modroulette`, `roulette ban` |
@@ -536,7 +536,7 @@ Run each of these as `>command` or `/command`.
 
 | Command | Description |
 | --- | --- |
-| `rank [member]` | Shows a member's level, rank, and XP. Defaults to you. |
+| `rank [member]` | Posts a picture card with a member's level, rank, and XP. Defaults to you. |
 | `levels [page]` | Shows the server's leaderboard, 10 members at a time. |
 
 Members earn 15 to 25 XP for a message, at most once a minute, in every channel the
