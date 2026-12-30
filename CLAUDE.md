@@ -9,7 +9,7 @@ but works in any. The whole project is `bot.py`, `config.py`, and the cogs in `c
 There is no test suite; `ruff` is the only tooling (configured in `pyproject.toml`).
 Cogs with real logic carry a self-check instead: `python -m cogs.flashback`,
 `python -m cogs.music`, `python -m cogs.actionlog`,
-`python -m cogs.rolemenu`. It runs from a virtualenv on the host or in a container; both
+`python -m cogs.rolemenu`, `python -m cogs.levels`. It runs from a virtualenv on the host or in a container; both
 paths are documented in `README.md`.
 
 See `README.md` for setup, required privileged intents, and the env-var table.
@@ -40,7 +40,10 @@ that layer. `.env` is in `.dockerignore` and reaches the container through
 compose file is load-bearing: Python installs no `SIGTERM` handler and PID 1 ignores
 signals with a default disposition, so without an init `docker compose stop` sits
 through the full grace period and then SIGKILLs the bot. The container runs
-`read_only` with a tmpfs on `/tmp`, so anything that writes has to write there.
+`read_only` with a tmpfs on `/tmp`, so scratch files have to go there. The only other
+writable place is the `data` volume on `/app/data`, which holds the database. The
+Dockerfile creates that folder as the `flyxbot` user because a new volume copies its
+owner; without that the bot can't write to it.
 
 `install.sh --docker` is a third mode alongside the default and `--systemd`, not an
 addition to them: it installs Docker Engine from Docker's own apt repository and
@@ -120,6 +123,11 @@ extra brings `davey`, the encryption Discord requires for voice; it's held below
 which discord.py 2.7.1 sends silence with. yt-dlp's `deno` extra is the JavaScript
 runtime YouTube needs. ffmpeg is a system package: the Dockerfile and both
 installers add it, and the cog doesn't load without it.
+
+**Levels.** `cogs/levels.py` keeps XP in SQLite at `data/flyxbot.db`, the only thing the bot
+stores. The XP range, cooldown, and formula in `progress` match MEE6's, and members' XP was
+carried over from it, so changing the formula changes everyone's level. In the `systemd`
+unit, `ReadWritePaths` is what lets the bot write there; `ProtectHome` blocks it otherwise.
 
 **Role menus.** `cogs/rolemenu.py` stores nothing: a button's custom ID is `rolemenu:` plus
 the role's ID, so changing that prefix breaks every menu already posted. `check_can_offer`

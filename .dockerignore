@@ -2,6 +2,9 @@
 # run time, never from a layer that could be pushed to a registry.
 .env
 
+# The bot's database from a local run; the container keeps its own in a volume.
+data/
+
 # Nothing below is needed to run the bot.
 .git/
 .gitattributes

@@ -333,6 +333,10 @@ install_systemd_unit() {
     command -v systemctl >/dev/null 2>&1 || die "--systemd was passed but systemctl is not available."
     id "$SERVICE_USER" >/dev/null 2>&1 || die "No such user: $SERVICE_USER"
 
+    # ProtectHome below makes the repo read-only when it's under /home, and the bot keeps
+    # its database here.
+    run "${SUDO[@]}" install -d -o "$SERVICE_USER" "$REPO_ROOT/data"
+
     step "Writing $unit (running as $SERVICE_USER)"
     if [ "$DRY_RUN" -eq 1 ]; then
         printf '     + write %s\n' "$unit"
@@ -355,6 +359,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
 ProtectHome=read-only
+ReadWritePaths=$REPO_ROOT/data
 
 [Install]
 WantedBy=multi-user.target

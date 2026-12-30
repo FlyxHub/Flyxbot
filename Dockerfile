@@ -29,8 +29,8 @@ ENV PYTHONDONTWRITEBYTECODE=1
 # The music cog decodes audio with ffmpeg.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 
-# The bot writes nothing outside /tmp, so it runs as a normal user with no home
-# directory. docker-compose.yml mounts the root filesystem read-only to match.
+# The bot writes nothing outside /tmp and /app/data, so it runs as a normal user with no
+# home directory. docker-compose.yml mounts the root filesystem read-only to match.
 RUN useradd --system --no-create-home --shell /usr/sbin/nologin flyxbot
 
 COPY --from=build /opt/venv /opt/venv
@@ -38,6 +38,10 @@ COPY --from=build /opt/venv /opt/venv
 WORKDIR /app
 COPY bot.py config.py ./
 COPY cogs/ ./cogs/
+
+# A new volume mounted here takes on this folder's owner. Without it Docker would create
+# the mount point as root, and the bot couldn't write its database.
+RUN install -d -o flyxbot /app/data
 
 USER flyxbot
 

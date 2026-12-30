@@ -1,6 +1,9 @@
 # Secrets
 .env
 
+# The bot's database
+data/
+
 # Python
 __pycache__/
 *.py[cod]
