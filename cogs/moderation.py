@@ -22,6 +22,18 @@ if TYPE_CHECKING:
 MAX_SLOWMODE_SECONDS = 21600
 
 
+def check_outranks(author: discord.Member, member: discord.Member) -> None:
+    """Raise unless ``author`` could kick or ban ``member`` themselves.
+
+    Discord only compares the target with the bot's role, so without this a moderator could
+    use the bot on anyone ranked between the two of them.
+    """
+    if author.id != author.guild.owner_id and member.top_role >= author.top_role:
+        raise commands.UserInputError(
+            "You can only do that to members whose highest role is below yours."
+        )
+
+
 class Moderation(commands.Cog):
     def __init__(self, bot: Flyxbot) -> None:
         self.bot = bot
@@ -39,6 +51,7 @@ class Moderation(commands.Cog):
         reason: str = "No reason given",
     ) -> None:
         """Kicks a member"""
+        check_outranks(ctx.author, member)
         await member.kick(reason=reason)
         await ctx.send(f"{member.mention} was kicked. Reason: `{reason}`")
 
@@ -57,6 +70,7 @@ class Moderation(commands.Cog):
         *,
         reason: str = "No reason given",
     ) -> None:
+        check_outranks(ctx.author, member)
         await member.ban(reason=reason, delete_message_seconds=0)
         await ctx.send(f"{member.mention} has been banned. Reason: `{reason}`")
 
@@ -92,6 +106,7 @@ class Moderation(commands.Cog):
         action: Literal["kick", "ban"] = "kick",
     ) -> None:
         """1 in 6 chance of getting a user kicked/banned"""
+        check_outranks(ctx.author, member)
         # Kick permission gets you in the door; banning is a separate, bigger stick, so
         # it needs its own permission rather than being reachable through an argument.
         if action == "ban":
@@ -130,3 +145,41 @@ class Moderation(commands.Cog):
 
 async def setup(bot: Flyxbot) -> None:
     await bot.add_cog(Moderation(bot))
+
+
+if __name__ == "__main__":
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    guild = SimpleNamespace(owner_id=1)
+
+    def person(user_id: int, rank: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=user_id,
+            guild=guild,
+            top_role=rank,
+            mention="@x",
+            guild_permissions=discord.Permissions.all(),
+            kick=AsyncMock(),
+            ban=AsyncMock(),
+        )
+
+    def punished(command: str, author: SimpleNamespace, member: SimpleNamespace, *args) -> bool:
+        """Run a command, losing any roulette, and return whether it kicked or banned."""
+        ctx = SimpleNamespace(author=author, me=person(99, 9), send=AsyncMock())
+        with patch("random.randint", return_value=6):
+            try:
+                asyncio.run(
+                    getattr(Moderation, command).callback(Moderation(None), ctx, member, *args)
+                )
+            except commands.UserInputError:
+                assert ctx.send.await_count == 0
+        return bool(member.kick.await_count + member.ban.await_count)
+
+    for command, *args in (("kick",), ("ban",), ("modroulette",), ("modroulette", "ban")):
+        assert punished(command, person(2, 5), person(3, 4), *args)
+        assert not punished(command, person(2, 5), person(3, 5), *args), "hit a peer"
+        assert not punished(command, person(2, 5), person(3, 6), *args), "hit a superior"
+        assert punished(command, person(1, 0), person(3, 6), *args), "the owner outranks all"
+    print("ok")

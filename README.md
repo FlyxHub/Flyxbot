@@ -611,6 +611,8 @@ nothing to play. The queue isn't saved, so restarting the bot clears it.
 ### Moderators
 
 The **Who can run it** column lists the Discord permission a member needs.
+`kick`, `ban`, and `modroulette` also only work on members whose highest role is below
+yours, unless you own the server.
 
 | Command | Description | Who can run it |
 | --- | --- | --- |

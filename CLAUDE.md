@@ -9,7 +9,7 @@ but works in any. The whole project is `bot.py`, `config.py`, and the cogs in `c
 There is no test suite; `ruff` is the only tooling (configured in `pyproject.toml`).
 Cogs with real logic carry a self-check instead: `python -m cogs.flashback`,
 `python -m cogs.music`, `python -m cogs.actionlog`,
-`python -m cogs.rolemenu`, `python -m cogs.levels`, `python -m cogs.wrapped`. It runs from a virtualenv on the host or in a container; both
+`python -m cogs.rolemenu`, `python -m cogs.moderation`, `python -m cogs.levels`, `python -m cogs.wrapped`. It runs from a virtualenv on the host or in a container; both
 paths are documented in `README.md`.
 
 See `README.md` for setup, required privileged intents, and the env-var table.
