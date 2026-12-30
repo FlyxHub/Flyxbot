@@ -2,7 +2,7 @@
 
 Flyxbot is a moderation and entertainment bot for a single Discord server. It
 provides kick, ban, and slowmode commands for
-moderators, music, games, and lookup commands for everyone, and direct-message
+moderators, music, levels, games, and lookup commands for everyone, and direct-message
 alerts when someone edits or deletes a message that mentions you.
 
 Every command works two ways: as a text command with the `>` prefix, and as a
@@ -91,7 +91,7 @@ The `permissions=271699030` value grants exactly what Flyxbot's commands need:
 | --- | --- |
 | View Channels, Send Messages, Read Message History | Every command |
 | Embed Links | `whois`, `av`, `quickpoll`, the DM alerts, and the action log |
-| Attach Files | The action log, to keep a copy of deleted images |
+| Attach Files | `rank`, and the action log to keep a copy of deleted images |
 | Add Reactions | `quickpoll` |
 | Kick Members | `kick`, `modroulette`, `roulette kick` |
 | Ban Members | `ban`, `unban`, `modroulette`, `roulette ban` |
@@ -216,7 +216,8 @@ a crash and starts again when the host reboots. It stays down after
 | --- | --- |
 | `python:3.13-slim`, two stages | Only the finished virtualenv is copied forward, so pip and the build tools don't ship. |
 | Dependencies read from `pyproject.toml` | One dependency list in the repo instead of two that drift apart. |
-| Runs as the `flyxbot` user, read-only filesystem | The bot writes nothing outside `/tmp`, which is held in memory. |
+| Runs as the `flyxbot` user, read-only filesystem | The bot only writes to `/tmp`, which is held in memory, and to its database. |
+| A `data` volume | It holds the database, so everyone's XP survives a rebuild. |
 | `init: true` | Python installs no `SIGTERM` handler, and PID 1 ignores signals with a default disposition. Without an init to forward it, every `docker compose stop` would wait out the 10-second grace period and then kill the bot. |
 | Log rotation at 10 MB x 3 | A bot that runs for months otherwise fills the disk with JSON logs. |
 
@@ -531,6 +532,28 @@ Run each of these as `>command` or `/command`.
 | `roulette kick` | One-in-six chance of kicking you. |
 | `roulette ban` | One-in-six chance of banning you. |
 
+### Levels
+
+| Command | Description |
+| --- | --- |
+| `rank [member]` | Posts a picture card with a member's level, rank, and XP. Defaults to you. |
+| `levels [page]` | Shows the server's leaderboard, 10 members at a time. |
+
+Members earn 15 to 25 XP for a message, at most once a minute, in every channel the
+bot can read. The bot congratulates them in that channel when they reach a new level.
+Each server has its own XP. Members who leave drop off the leaderboard, but get their
+XP back if they return.
+
+The XP is in one SQLite file, `data/flyxbot.db`. With Docker it's in the
+`flyxbot_data` volume. To back it up while the bot runs, don't copy the file; ask
+SQLite for a copy instead:
+
+```sh
+docker compose exec -T flyxbot python -c "import sqlite3; sqlite3.connect('data/flyxbot.db').execute(\"VACUUM INTO '/tmp/backup.db'\")"
+docker compose exec -T flyxbot cat /tmp/backup.db > flyxbot-backup.db
+docker compose exec -T flyxbot rm /tmp/backup.db
+```
+
 ### Music
 
 Join a voice channel first. Everything except `nowplaying` and `queue` only works
@@ -634,6 +657,10 @@ docker compose up -d --build
 
 Run `>sync` afterwards if the update added or renamed a command.
 
+If you installed the `systemd` service before the bot had levels, run
+`./scripts/install.sh --systemd` again. Without that, the service can't write its
+database and the level commands don't load.
+
 ## Troubleshoot
 
 | Symptom | Cause | Fix |
@@ -647,6 +674,7 @@ Run `>sync` afterwards if the update added or renamed a command.
 | The bot replies "I don't have permission to do that" | The bot's role sits below the target member's role. | Move the bot's role higher in **Server Settings > Roles**. |
 | The bot replies "You don't have permission to do that" | Your account is missing the Discord permission the command needs. | Check the **Who can run it** column in [Commands](#commands), then grant that permission to one of your roles. |
 | The music commands don't exist, and the log says `ffmpeg isn't installed` | The bot can't find `ffmpeg`. | Rerun the installer, or install `ffmpeg` yourself, then restart the bot. |
+| The level commands don't exist, and the log says `Failed to load extension cogs.levels` | The bot can't write to its `data` folder. | With `systemd`, rerun `./scripts/install.sh --systemd`. Otherwise give the user the bot runs as write access to `data`. |
 | Every YouTube song fails | YouTube changed and the installed yt-dlp is out of date. | In Docker, run `docker compose build --no-cache`, then `docker compose up -d`. Otherwise run `pip install --upgrade "yt-dlp[default,deno]"` with the `pip` in `.venv`, then restart the bot. |
 | `bad interpreter: /usr/bin/env bash^M` | The script has Windows line endings, usually from copying files instead of cloning. | Clone the repository with Git instead of copying it, or run `sed -i 's/\r$//' scripts/install.sh`. |
 | `running scripts is disabled on this system` | PowerShell's execution policy blocks the installer. | Start it with `powershell -ExecutionPolicy Bypass -File scripts\install.ps1`. |
@@ -676,6 +704,8 @@ with `docker compose logs -f`.
    docker compose down --rmi local
    ```
 
+   Add `--volumes` to delete everyone's XP too. That can't be undone.
+
 1. Delete the repository folder.
 1. In the Developer Portal, delete the application, or select **Reset Token** so
    the old token stops working.
@@ -698,10 +728,11 @@ Removing the bot from a server without deleting it: in Discord, open
 | `cogs/listeners.py` | The owner's DM alerts. |
 | `cogs/actionlog.py` | The action log. |
 | `cogs/rolemenu.py` | The role menus. |
+| `cogs/levels.py` | XP, levels, and the leaderboard. |
 | `cogs/owner.py` | `sync` and `reload`. |
 | `scripts/` | The installers. |
 | `Dockerfile` | The two-stage build for the container image. |
-| `docker-compose.yml` | How that image is run: `.env`, restart policy, log rotation. |
+| `docker-compose.yml` | How that image is run: `.env`, restart policy, log rotation, and the `data` volume. |
 
 ### Add a command
 
