@@ -566,11 +566,12 @@ can use these commands, get a card, or count towards the group's card.
 
 | Command | Description |
 | --- | --- |
-| `/wrapped me [member]` or `>wrapped [member]` | Shows a member's messages, busiest hour, top emoji, who they reply to most, and how many times they were quoted. Defaults to you. |
-| `wrapped everyone` | Shows the same for the whole group, with its most active and most quoted members. |
+| `/wrapped me [member]` or `>wrapped [member]` | Shows a member's messages, busiest day and hour, top emoji, who they reply to most, how many times they were quoted, and their share of the year's quotes. Defaults to you. |
+| `wrapped everyone` | Shows the whole group's year, with its most active and most quoted members. |
 
 Someone's quotes are the messages in `WRAPPED_QUOTES_CHANNEL_ID` that mention them. A
-message that mentions two people counts once for each.
+message that mentions two people counts once for each, so everyone's shares can add up to
+more than 100%.
 
 The numbers come from a scan, not from live counting, so the bot's owner has to run
 `>wrapped scan` first. It reads every channel and public thread the bot can read, which

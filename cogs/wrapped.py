@@ -24,14 +24,10 @@ import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from cogs.flashback import TZ
 from cogs.levels import (
-    CARD_ACCENT,
-    CARD_BACKGROUND,
-    CARD_BORDER,
-    CARD_MUTED,
     CARD_SCALE,
     DB_PATH,
     draw_avatar,
@@ -47,9 +43,23 @@ log = logging.getLogger(__name__)
 #: How often a running scan updates its progress message.
 REPORT_SECONDS = 10
 
-CARD_SIZE = (934, 560)
+#: About as tall as a picture can be before Discord shows it narrower than the chat.
+CARD_SIZE = (1200, 760)
+INK = "#120c18"
+#: The background runs through these, corner to corner.
+GRADIENT = ("#ff2f92", "#ff6a3d", "#ffc22e")
+LIME = "#d8ff3e"
+#: Fill, value, and small text for each block, in order.
+BLOCKS = (
+    (INK, LIME, "#c9c3d1"),
+    ("#5a1fe0", "white", "#e2d6ff"),
+    ("#fff4e6", INK, "#5b5260"),
+    (LIME, INK, "#4a5218"),
+    (INK, "#ff7ab8", "#c9c3d1"),
+    ("#5a1fe0", LIME, "#e2d6ff"),
+)
 #: The hours that aren't the busiest one.
-CARD_BAR = "#5f6468"
+BAR = "#7b7285"
 
 #: Discord's own emoji are drawn with Twemoji too.
 TWEMOJI_URL = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@17.0.2/assets/72x72/{}.png"
@@ -139,10 +149,13 @@ class Recap:
 
     messages: int = 0
     hours: list[int] = field(default_factory=lambda: [0] * 24)
+    days: Counter[dt.date] = field(default_factory=Counter)
     emoji: Counter[str] = field(default_factory=Counter)
     authors: Counter[int] = field(default_factory=Counter)
     replied_to: Counter[int] = field(default_factory=Counter)
     quoted: Counter[int] = field(default_factory=Counter)
+    #: Every quote of the year, whoever it's of.
+    quotes: int = 0
 
 
 def summarize(path: Path | str, year: int, authors: Collection[int], group: set[int]) -> Recap:
@@ -160,7 +173,9 @@ def summarize(path: Path | str, year: int, authors: Collection[int], group: set[
             (start, end, *authors),
         ):
             recap.messages += 1
-            recap.hours[discord.utils.snowflake_time(message_id).astimezone(TZ).hour] += 1
+            sent = discord.utils.snowflake_time(message_id).astimezone(TZ)
+            recap.hours[sent.hour] += 1
+            recap.days[sent.date()] += 1
             recap.emoji.update(emoji.split())
             recap.authors[author] += 1
             if reply_to in group:
@@ -172,11 +187,22 @@ def summarize(path: Path | str, year: int, authors: Collection[int], group: set[
         ):
             if user_id in group:
                 recap.quoted[user_id] = count
+        # Not the sum of the above: one quote can mention several people.
+        (recap.quotes,) = db.execute(
+            "SELECT COUNT(DISTINCT message_id) FROM wrapped_quotes "
+            "WHERE message_id >= ? AND message_id < ?",
+            (start, end),
+        ).fetchone()
     return recap
 
 
 def hour_name(hour: int) -> str:
     return f"{hour % 12 or 12} {'AM' if hour < 12 else 'PM'}"
+
+
+def share(part: int, whole: int) -> str:
+    percent = 100 * part / whole if whole else 0
+    return "<0.1%" if 0 < percent < 0.1 else f"{percent:.1f}%"
 
 
 def counted(count: int, unit: str) -> str:
@@ -211,31 +237,57 @@ def render_recap(
     hours: list[int],
     tiles: list[Tile],
 ) -> io.BytesIO:
-    """Draw a recap card as a PNG."""
+    """Draw a recap card with six tiles as a PNG."""
     s = CARD_SCALE
-    card = Image.new("RGBA", (CARD_SIZE[0] * s, CARD_SIZE[1] * s))
+    size = (CARD_SIZE[0] * s, CARD_SIZE[1] * s)
+    down = Image.linear_gradient("L")
+    diagonal = Image.blend(down, down.transpose(Image.Transpose.ROTATE_90), 0.6).resize(size)
+    card = ImageOps.colorize(diagonal, GRADIENT[0], GRADIENT[2], GRADIENT[1]).convert("RGBA")
+
+    # Rings spreading from behind the headline number.
+    rings = Image.new("RGBA", size)
+    ring = ImageDraw.Draw(rings)
+    for radius in range(120, 1400, 120):
+        box = [(c + side * radius) * s for side in (-1, 1) for c in (60, 250)]
+        ring.ellipse(box, outline=(255, 255, 255, 38), width=44 * s)
+    card.alpha_composite(rings)
     draw = ImageDraw.Draw(card)
 
     def text(
-        x: float, y: float, content: str, size: float, fill: str, anchor: str, width: float
-    ) -> None:
-        """Draw text on the baseline ``y``, shrunk until it's no wider than ``width``."""
+        x: float,
+        y: float,
+        content: str,
+        size: float,
+        fill: str,
+        width: float,
+        anchor: str = "ls",
+        bold: bool = True,
+    ) -> float:
+        """Draw text on the baseline ``y``, shrunk to fit ``width``, and return its size."""
         while draw.textlength(content, ImageFont.load_default(size * s)) > width * s:
             size -= 1
-        draw.text((x * s, y * s), content, fill, ImageFont.load_default(size * s), anchor)
+        # The built-in font only comes in regular; an outline makes it heavy.
+        stroke = size * s * 0.028 if bold else 0
+        font = ImageFont.load_default(size * s)
+        draw.text((x * s, y * s), content, fill, font, anchor, stroke_width=stroke)
+        return size
 
-    draw.rounded_rectangle((0, 0, card.width - 1, card.height - 1), 12 * s, CARD_BORDER)
-    inner = (20 * s, 20 * s, card.width - 20 * s, card.height - 20 * s)
-    draw.rounded_rectangle(inner, 8 * s, CARD_BACKGROUND)
+    def block(x: float, y: float, width: float, height: float, fill: str) -> None:
+        box = (x * s, y * s, (x + width) * s, (y + height) * s)
+        draw.rounded_rectangle(box, 26 * s, fill)
 
-    draw_avatar(card, avatar, (44 * s, 44 * s, 144 * s, 144 * s))
-    text(168, 88, name, 38, "white", "ls", 440)
-    text(168, 124, f"PHOENEM WRAPPED {year}", 22, CARD_ACCENT, "ls", 440)
-    text(890, 100, f"{messages:,}", 62, "white", "rs", 260)
-    text(890, 128, "MESSAGE" if messages == 1 else "MESSAGES", 18, CARD_MUTED, "rs", 260)
+    draw_avatar(card, avatar, (40 * s, 36 * s, 128 * s, 124 * s))
+    text(148, 94, name, 42, INK, 560)
+    block(736, 48, 424, 64, INK)
+    text(948, 91, f"PHOENEM WRAPPED {year}", 29, LIME, 392, "ms")
 
-    text(44, 190, "MESSAGES BY HOUR", 16, CARD_MUTED, "ls", 400)
-    left, base, height, slot = 44, 346, 130, 846 / 24
+    text(38, 288, f"{messages:,}", 176, INK, 590)
+    text(44, 362, "message sent" if messages == 1 else "messages sent", 38, INK, 590)
+
+    # Messages by hour of the day.
+    block(660, 136, 500, 236, INK)
+    text(688, 174, "MESSAGES BY HOUR", 20, "white", 440)
+    left, base, height, slot = 686, 332, 136, 448 / 24
     busiest = hours.index(max(hours))
     for hour, count in enumerate(hours):
         x = left + hour * slot
@@ -243,32 +295,34 @@ def render_recap(
             # Rounded at the top only, and tall enough to see.
             top = base - max(4, height * count / max(hours))
             draw.rounded_rectangle(
-                ((x + 2) * s, top * s, (x + slot - 2) * s, base * s),
+                ((x + 1.5) * s, top * s, (x + slot - 1.5) * s, base * s),
                 4 * s,
-                CARD_ACCENT if hour == busiest else CARD_BAR,
+                LIME if hour == busiest else BAR,
                 corners=(True, True, False, False),
             )
         if hour % 6 == 0:
-            text(x + slot / 2, base + 26, hour_name(hour), 16, CARD_MUTED, "ms", 80)
-    draw.line((left * s, base * s, (left + 846) * s, base * s), CARD_BAR, s)
+            text(x + 1.5, base + 25, hour_name(hour), 18, "#c9c3d1", 100, bold=False)
+    draw.line((left * s, base * s, (left + 448) * s, base * s), BAR, s)
 
-    width = 846 / len(tiles)
-    for n, (label, value, note) in enumerate(tiles):
-        x = left + n * width
-        text(x, 420, label, 16, CARD_MUTED, "ls", width - 16)
+    width, height, gap = 1088 / 3, 158, 16
+    for n, ((label, value, note), (fill, strong, soft)) in enumerate(
+        zip(tiles, BLOCKS, strict=True)
+    ):
+        x = 40 + n % 3 * (width + gap)
+        y = 392 + n // 3 * (height + gap)
+        block(x, y, width, height, fill)
+        text(x + 24, y + 38, label, 20, soft, width - 48)
         if isinstance(value, bytes):
             picture = Image.open(io.BytesIO(value)).convert("RGBA")
-            picture.thumbnail((44 * s, 44 * s), Image.Resampling.LANCZOS)
-            # Emoji come smaller than this; thumbnail only ever shrinks.
-            scale = 44 * s / max(picture.size)
+            scale = 58 * s / max(picture.size)
             picture = picture.resize([round(side * scale) for side in picture.size])
-            card.alpha_composite(picture, (round(x * s), 432 * s))
+            card.alpha_composite(picture, (round((x + 24) * s), round((y + 50) * s)))
         else:
-            text(x, 466, value, 34, "white", "ls", width - 16)
-        text(x, 500, note, 18, CARD_MUTED, "ls", width - 16)
+            text(x + 24, y + 101, value, 58, strong, width - 48)
+        text(x + 24, y + 137, note, 22, soft, width - 48, bold=False)
 
     buffer = io.BytesIO()
-    card.resize(CARD_SIZE, Image.Resampling.LANCZOS).save(buffer, "PNG")
+    card.convert("RGB").resize(CARD_SIZE, Image.Resampling.LANCZOS).save(buffer, "PNG")
     buffer.seek(0)
     return buffer
 
@@ -347,21 +401,30 @@ class Wrapped(commands.Cog):
             return label, members[user_id].name, counted(count, unit)
 
         busiest = recap.hours.index(max(recap.hours))
+        day, on_day = recap.days.most_common(1)[0]
         emoji_tile: Tile = ("TOP EMOJI", "None", "")
         if recap.emoji:
             emoji, count = recap.emoji.most_common(1)[0]
             picture = await fetch_emoji(emoji)
             emoji_tile = ("TOP EMOJI", picture or "?", f"in {counted(count, 'message')}")
         tiles: list[Tile] = [
+            ("BUSIEST DAY", f"{day:%b} {day.day}", f"{counted(on_day, 'message')} in one day"),
             ("BUSIEST HOUR", hour_name(busiest), counted(recap.hours[busiest], "message")),
             emoji_tile,
         ]
         if member:
-            tiles.append(top_member("REPLIES MOST TO", recap.replied_to, "time"))
-            tiles.append(("TIMES QUOTED", f"{recap.quoted[member.id]:,}", "in #quotes"))
+            quoted = recap.quoted[member.id]
+            tiles += [
+                top_member("REPLIES MOST TO", recap.replied_to, "time"),
+                ("QUOTED", f"{quoted:,}", f"{'time' if quoted == 1 else 'times'} in #quotes"),
+                ("SHARE OF QUOTES", share(quoted, recap.quotes), f"of all {year} quotes"),
+            ]
         else:
-            tiles.append(top_member("MOST ACTIVE", recap.authors, "message"))
-            tiles.append(top_member("MOST QUOTED", recap.quoted, "time"))
+            tiles += [
+                top_member("MOST ACTIVE", recap.authors, "message"),
+                top_member("MOST QUOTED", recap.quoted, "time"),
+                ("QUOTES", f"{recap.quotes:,}", "in #quotes"),
+            ]
 
         asset = member.display_avatar if member else ctx.guild.icon
         avatar = None
@@ -493,6 +556,13 @@ if __name__ == "__main__":
     ):
         assert find_emoji(f"a{whole}b") == {whole}, ascii(whole)
 
+    assert [share(*n) for n in ((0, 0), (1, 3), (1, 5000), (3, 3))] == [
+        "0.0%",
+        "33.3%",
+        "<0.1%",
+        "100.0%",
+    ]
+
     assert current_year(dt.datetime(2026, 12, 29)) == 2026
     assert current_year(dt.datetime(2027, 1, 31)) == 2026
     assert current_year(dt.datetime(2027, 2, 1)) == 2027
@@ -621,6 +691,8 @@ if __name__ == "__main__":
             assert mine.emoji == {"a": 2, "b": 1}
             assert mine.replied_to == {11: 1}, "counted a reply to someone without the role"
             assert mine.quoted == {10: 2, 11: 1}
+            assert mine.quotes == 3, "a quote of two people is one quote"
+            assert mine.days == {dt.date(YEAR, 1, 1): 3}
             everyone = summarize(path, YEAR, [10, 11], {10, 11})
             assert everyone.authors == {10: 3, 11: 1}
 
