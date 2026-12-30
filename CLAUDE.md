@@ -162,7 +162,8 @@ command in `Command Reference.md` and the README, along with any permission it c
 
 ## Git
 
-Work happens on `Dev`; `main` is what PRs target.
+Work happens on `Dev`; `main` is what PRs target. The live bot deploys from `main`. Deploy
+`Dev` only to test something, and put the bot back on `main` afterwards.
 
 **Commit continuously, not in one batch at the end.** Every completed unit of work is a
 commit, and the tree should import and pass `ruff check` at each one. Batching a whole
