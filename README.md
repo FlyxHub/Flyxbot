@@ -79,18 +79,19 @@ Paste the token somewhere safe for now. You need it during installation.
    from the portal's **General Information** page:
 
    ```text
-   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=3230806&scope=bot+applications.commands
+   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=3263574&scope=bot+applications.commands
    ```
 
 1. Open the URL in a browser.
 1. Select your server, and then select **Authorize**.
 
-The `permissions=3230806` value grants exactly what Flyxbot's commands need:
+The `permissions=3263574` value grants exactly what Flyxbot's commands need:
 
 | Permission | Required by |
 | --- | --- |
 | View Channels, Send Messages, Read Message History | Every command |
-| Embed Links | `whois`, `av`, `quickpoll`, and the DM alerts |
+| Embed Links | `whois`, `av`, `quickpoll`, the DM alerts, and the action log |
+| Attach Files | The action log, to keep a copy of deleted images |
 | Add Reactions | `quickpoll` |
 | Kick Members | `kick`, `modroulette`, `roulette kick` |
 | Ban Members | `ban`, `unban`, `modroulette`, `roulette ban` |
@@ -353,6 +354,7 @@ Only `DISCORD_TOKEN` is required. Every other setting has a working default.
 | `FLASHBACK_CHANNEL_ID` | *(none)* | Channel Flashback reads old messages from this channel. |
 | `FLASHBACK_TARGET_CHANNEL_ID` | *(none)* | Channel Flashback posts to this channel. |
 | `FLASHBACK_TIMEZONE` | `UTC` | The timezone for Channel Flashback, for example `America/Chicago`. |
+| `LOG_CHANNEL_ID` | *(none)* | The action log posts to this channel. |
 
 Every command works in any server as soon as the bot is invited - they all gate on
 Discord permissions and read their targets from the invocation. `OWNER_USER_ID`
@@ -364,6 +366,24 @@ Every day at 9AM in `FLASHBACK_TIMEZONE`, the bot picks one random message sent 
 today's date in each earlier year, and posts each one as an embed in the target
 channel. Messages from bots are skipped. The bot needs **Read Message History** in
 the source channel, and **Send Messages** and **Embed Links** in the target.
+
+**The action log** is off until `LOG_CHANNEL_ID` is set. It covers only the server
+that channel is in, and posts an embed when any of these happen:
+
+| About | Events |
+| --- | --- |
+| Messages | Deleted (with a copy of any images Discord still has), edited, and bulk deleted. Messages from bots are skipped. |
+| Members | Joined, left, banned, unbanned, timed out, nickname changed, and roles added or removed. |
+| Roles | Created, deleted, and updated. |
+| Channels | Created and deleted. |
+| Voice | Joined, left, and moved between channels. |
+
+The bot remembers the last 1,000 messages it saw since it started. It can't show an
+older message that gets deleted, and it doesn't notice edits to one.
+
+> [!CAUTION]
+> The log includes messages deleted from private channels. Only let people see the
+> log channel if they may see every channel the bot can.
 
 > [!TIP]
 > To find an ID, turn on **User Settings > Advanced > Developer Mode** in Discord.
@@ -655,6 +675,7 @@ Removing the bot from a server without deleting it: in Discord, open
 | `cogs/music.py` | The music commands and the player behind them. |
 | `cogs/admin.py` | `status`, gated on the server owner. |
 | `cogs/listeners.py` | The owner's DM alerts. |
+| `cogs/actionlog.py` | The action log. |
 | `cogs/owner.py` | `sync` and `reload`. |
 | `scripts/` | The installers. |
 | `Dockerfile` | The two-stage build for the container image. |

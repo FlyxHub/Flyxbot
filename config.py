@@ -37,6 +37,8 @@ class Settings:
     flashback_target_channel_id: int | None
     #: IANA zone name for flashback's 9AM post and its day boundaries.
     flashback_timezone: str
+    #: The action log posts here and covers only this channel's server; off unless set.
+    log_channel_id: int | None
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -51,6 +53,7 @@ class Settings:
             flashback_channel_id=_id("FLASHBACK_CHANNEL_ID"),
             flashback_target_channel_id=_id("FLASHBACK_TARGET_CHANNEL_ID"),
             flashback_timezone=os.environ.get("FLASHBACK_TIMEZONE", "").strip() or "UTC",
+            log_channel_id=_id("LOG_CHANNEL_ID"),
         )
 
 

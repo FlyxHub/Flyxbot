@@ -8,7 +8,7 @@ Flyxbot is a Discord bot on `discord.py` 2.7 (Python 3.11+). It's run for one se
 but works in any. The whole project is `bot.py`, `config.py`, and the cogs in `cogs/`.
 There is no test suite; `ruff` is the only tooling (configured in `pyproject.toml`).
 Cogs with real logic carry a self-check instead: `python -m cogs.flashback`,
-`python -m cogs.music`. It runs from a virtualenv on the host or in a container; both
+`python -m cogs.music`, `python -m cogs.actionlog`. It runs from a virtualenv on the host or in a container; both
 paths are documented in `README.md`.
 
 See `README.md` for setup, required privileged intents, and the env-var table.
@@ -79,10 +79,12 @@ command out of every other guild, including for its owner. `status` checks for t
 guild's owner instead, because no Discord permission covers a bot's presence.
 
 `owner_user_id` names a user rather than anything inside a guild, so the bot works in
-any server with no setup beyond the invite. The one deliberate exception is Channel
-Flashback (`cogs/flashback.py`): a scheduled task has no `ctx` to resolve from, so its
-two channels come from `.env`, and the cog doesn't load unless both are set. Don't add
-another setting that names a role, channel, or guild without that same reason.
+any server with no setup beyond the invite. The two deliberate exceptions are Channel
+Flashback (`cogs/flashback.py`) and the action log (`cogs/actionlog.py`): a scheduled task
+or a gateway event has no `ctx` to resolve a channel from, so theirs come from `.env`, and
+neither cog loads until they're set. The action log also ignores every server but its
+channel's own, so nothing leaks between servers. Don't add another setting that names a
+role, channel, or guild without that same reason.
 
 **Command surface.** Prefix is `>` (or a bot mention) and nearly everything is a
 `commands.hybrid_command`, reachable both as `>name` and as a slash command. The
