@@ -8,7 +8,8 @@ Flyxbot is a Discord bot on `discord.py` 2.7 (Python 3.11+). It's run for one se
 but works in any. The whole project is `bot.py`, `config.py`, and the cogs in `cogs/`.
 There is no test suite; `ruff` is the only tooling (configured in `pyproject.toml`).
 Cogs with real logic carry a self-check instead: `python -m cogs.flashback`,
-`python -m cogs.music`, `python -m cogs.actionlog`. It runs from a virtualenv on the host or in a container; both
+`python -m cogs.music`, `python -m cogs.actionlog`,
+`python -m cogs.rolemenu`. It runs from a virtualenv on the host or in a container; both
 paths are documented in `README.md`.
 
 See `README.md` for setup, required privileged intents, and the env-var table.
@@ -119,6 +120,11 @@ extra brings `davey`, the encryption Discord requires for voice; it's held below
 which discord.py 2.7.1 sends silence with. yt-dlp's `deno` extra is the JavaScript
 runtime YouTube needs. ffmpeg is a system package: the Dockerfile and both
 installers add it, and the cog doesn't load without it.
+
+**Role menus.** `cogs/rolemenu.py` stores nothing: a button's custom ID is `rolemenu:` plus
+the role's ID, so changing that prefix breaks every menu already posted. `check_can_offer`
+is a security boundary: without it, anyone with Manage Roles could make a button for a role
+above their own.
 
 **Adding a command** means dropping a `.py` file in `cogs/` with a `commands.Cog`
 subclass and an `async def setup(bot)`. No registration list to update.

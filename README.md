@@ -79,13 +79,13 @@ Paste the token somewhere safe for now. You need it during installation.
    from the portal's **General Information** page:
 
    ```text
-   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=3263574&scope=bot+applications.commands
+   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=271699030&scope=bot+applications.commands
    ```
 
 1. Open the URL in a browser.
 1. Select your server, and then select **Authorize**.
 
-The `permissions=3263574` value grants exactly what Flyxbot's commands need:
+The `permissions=271699030` value grants exactly what Flyxbot's commands need:
 
 | Permission | Required by |
 | --- | --- |
@@ -96,6 +96,7 @@ The `permissions=3263574` value grants exactly what Flyxbot's commands need:
 | Kick Members | `kick`, `modroulette`, `roulette kick` |
 | Ban Members | `ban`, `unban`, `modroulette`, `roulette ban` |
 | Manage Channels | `sm set`, `sm off` |
+| Manage Roles | The [role menus](#role-menus) |
 | Connect, Speak | The [music commands](#music) |
 
 > [!CAUTION]
@@ -567,6 +568,26 @@ The **Who can run it** column lists the Discord permission a member needs.
 | `modroulette <member> [kick\|ban]` | One-in-six chance of kicking or banning the member. | Kick Members, plus Ban Members to pick `ban` |
 | `sm set <seconds>` | Sets slowmode in the current channel, up to 21600 seconds. | Manage Channels |
 | `sm off` | Turns off slowmode in the current channel. | Manage Channels |
+| `rolemenu create <text>` | Posts a [role menu](#role-menus) in the current channel. | Manage Roles |
+| `rolemenu add <menu> <role> <label> [emoji]` | Adds a button to a role menu. | Manage Roles |
+
+#### Role menus
+
+A role menu is a message with buttons that members press to get a role, or to give it
+back. To make one:
+
+1. In the channel you want it in, run `/rolemenu create` with the message's text.
+1. Right-click the message the bot posted and select **Copy Message Link**.
+1. For each role, run `/rolemenu add` with that link, the role, and the button's label.
+
+As a text command, put the label in quotes:
+
+```text
+>rolemenu add https://discord.com/channels/1/2/3 @Pings "Ping me" 👍
+```
+
+You can only add roles below your own highest role, and the bot's role has to be above
+them too. To take a button away, delete the message and make a new menu.
 
 ### Server owner
 
@@ -676,6 +697,7 @@ Removing the bot from a server without deleting it: in Discord, open
 | `cogs/admin.py` | `status`, gated on the server owner. |
 | `cogs/listeners.py` | The owner's DM alerts. |
 | `cogs/actionlog.py` | The action log. |
+| `cogs/rolemenu.py` | The role menus. |
 | `cogs/owner.py` | `sync` and `reload`. |
 | `scripts/` | The installers. |
 | `Dockerfile` | The two-stage build for the container image. |
