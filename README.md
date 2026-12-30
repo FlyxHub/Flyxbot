@@ -574,8 +574,8 @@ message that mentions two people counts once for each, so everyone's shares can 
 more than 100%.
 
 The numbers come from a scan, not from live counting, so the bot's owner has to run
-`>wrapped scan` first. It reads every channel and public thread the bot can read, which
-can take a while on a busy server. Run it again at any time to pick up newer messages;
+`>wrapped scan` first. It reads every channel and public thread the bot can read, five at
+a time, which can take a while on a busy server. Run it again at any time to pick up newer messages;
 it carries on from where it stopped. Until the end of January the commands cover the
 year that just ended, so run it once more after New Year to include the last days.
 

@@ -14,13 +14,13 @@ import io
 import logging
 import re
 import sqlite3
-import time
 from collections import Counter
 from collections.abc import AsyncIterator, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -42,6 +42,8 @@ log = logging.getLogger(__name__)
 
 #: How often a running scan updates its progress message.
 REPORT_SECONDS = 10
+#: Discord limits how fast each channel can be read, so reading several at once is quicker.
+CHANNELS_AT_ONCE = 5
 
 #: About as tall as a picture can be before Discord shows it narrower than the chat.
 CARD_SIZE = (1200, 760)
@@ -114,6 +116,11 @@ def create_tables(db: sqlite3.Connection) -> None:
     db.execute(
         "CREATE TABLE IF NOT EXISTS wrapped_quotes ("
         "message_id INTEGER, user_id INTEGER, PRIMARY KEY (message_id, user_id)) WITHOUT ROWID"
+    )
+    # The last message read in each channel, which is often a bot's and so isn't stored above.
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS wrapped_progress ("
+        "channel_id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL)"
     )
 
 
@@ -448,48 +455,75 @@ class Wrapped(commands.Cog):
         async with self.scanning:
             await self.run_scan(ctx)
 
+    def resume_point(self, channel_id: int, start: int, end: int) -> int:
+        """The message to carry on after; channels are read oldest first, so nothing before
+        it is missing."""
+        # Quotes are always read from the start, so changing which channel they're in works.
+        if channel_id == settings.wrapped_quotes_channel_id:
+            return start - 1
+        # The newest stored message covers a scan that was cut off before saving its position.
+        (newest,) = self.db.execute(
+            "SELECT MAX(id) FROM (SELECT MAX(id) AS id FROM wrapped_messages "
+            "WHERE channel_id = ? AND id < ? "
+            "UNION ALL SELECT message_id FROM wrapped_progress WHERE channel_id = ?)",
+            (channel_id, end, channel_id),
+        ).fetchone()
+        return max(start - 1, newest or 0)
+
     async def run_scan(self, ctx: commands.Context) -> None:
         year = current_year(dt.datetime.now(TZ))
         start, end = year_bounds(year)
         status = await ctx.send(f"Scanning {year}. This can take a while.")
-        read = channels = 0
+        read = done = 0
         skipped: list[discord.abc.GuildChannel] = []
         failed: list[discord.abc.MessageableChannel] = []
-        next_report = time.monotonic() + REPORT_SECONDS
+        slots = asyncio.Semaphore(CHANNELS_AT_ONCE)
 
+        async def read_channel(channel: discord.abc.MessageableChannel) -> None:
+            nonlocal read, done
+            last = None
+            async with slots:
+                try:
+                    async for message in channel.history(
+                        limit=None,
+                        after=discord.Object(self.resume_point(channel.id, start, end)),
+                        before=discord.Object(end),
+                        oldest_first=True,
+                    ):
+                        store(self.db, message)
+                        last = message.id
+                        read += 1
+                # One channel's trouble mustn't stop the others.
+                except (discord.HTTPException, aiohttp.ClientError, TimeoutError) as exc:
+                    log.warning("Wrapped couldn't finish reading #%s: %s", channel, exc)
+                    failed.append(channel)
+                if last:
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO wrapped_progress VALUES (?, ?)", (channel.id, last)
+                    )
+                done += 1
+
+        async def report() -> None:
+            while True:
+                await asyncio.sleep(REPORT_SECONDS)
+                with contextlib.suppress(discord.HTTPException, aiohttp.ClientError, TimeoutError):
+                    await status.edit(
+                        content=f"Scanning {year}: {read:,} new messages so far, "
+                        f"{done} of {len(channels)} channels and threads done."
+                    )
+
+        # By ID, because a thread that gets archived meanwhile can turn up twice.
         since = discord.utils.snowflake_time(start)
-        async for channel in readable_channels(ctx.guild, since, skipped):
-            after = start - 1
-            # Quotes are always read from the start, so changing which channel they're in works.
-            if channel.id != settings.wrapped_quotes_channel_id:
-                # Oldest first, so whatever an interrupted scan stored has no gaps before it.
-                (newest,) = self.db.execute(
-                    "SELECT MAX(id) FROM wrapped_messages WHERE channel_id = ? AND id < ?",
-                    (channel.id, end),
-                ).fetchone()
-                after = max(after, newest or 0)
-            try:
-                async for message in channel.history(
-                    limit=None,
-                    after=discord.Object(after),
-                    before=discord.Object(end),
-                    oldest_first=True,
-                ):
-                    store(self.db, message)
-                    read += 1
-                    if time.monotonic() >= next_report:
-                        with contextlib.suppress(discord.HTTPException):
-                            await status.edit(
-                                content=f"Scanning {year}: {read:,} new messages so far, "
-                                f"{channels} channels and threads done."
-                            )
-                        next_report = time.monotonic() + REPORT_SECONDS
-            except discord.HTTPException as exc:
-                log.warning("Wrapped couldn't finish reading #%s: %s", channel, exc)
-                failed.append(channel)
-            channels += 1
+        channels = {c.id: c async for c in readable_channels(ctx.guild, since, skipped)}
+        reporter = asyncio.create_task(report())
+        try:
+            async with asyncio.TaskGroup() as group:
+                for channel in channels.values():
+                    group.create_task(read_channel(channel))
+        finally:
+            reporter.cancel()
 
-        lines = [f"Scanned {year}: {read:,} messages in {channels} channels and threads."]
+        lines = [f"Scanned {year}: {read:,} messages in {done} channels and threads."]
         if skipped:
             log.info("Wrapped can't read: %s", ", ".join(f"#{c}" for c in skipped))
             lines.append(f"I'm not allowed to read {len(skipped)} channel(s); the log has a list.")
@@ -560,12 +594,22 @@ if __name__ == "__main__":
             },
         )
 
+    busy: set[int] = set()
+    peak: list[int] = []
+
     def fake_channel(id: int, **allowed: bool) -> Mock:
         channel = Mock(spec=discord.TextChannel, id=id, threads=[], messages=[])
         permissions = {"read_messages": True, "read_message_history": True, **allowed}
         channel.permissions_for.return_value = discord.Permissions(**permissions)
 
         async def history(*, limit, after, before, oldest_first):
+            # A real read waits on Discord, which is when the other channels get their turn.
+            busy.add(channel.id)
+            peak.append(len(busy))
+            await asyncio.sleep(0.01)
+            busy.discard(channel.id)
+            if channel.broken:
+                raise discord.HTTPException(Mock(status=500, reason=""), "broken")
             for message in channel.messages:
                 if after.id < message.id < before.id:
                     channel.reads += 1
@@ -575,7 +619,7 @@ if __name__ == "__main__":
             for thread in ():
                 yield thread
 
-        channel.reads = 0
+        channel.reads, channel.broken = 0, False
         channel.history = history
         channel.archived_threads = archived_threads
         return channel
@@ -625,13 +669,31 @@ if __name__ == "__main__":
         chat.reads = 0
         chat.messages.insert(-1, fake_message(chat, START + 9, 10, "new"))
         await cog.run_scan(ctx)
-        assert chat.reads == 2, "reread the channel instead of carrying on"
+        assert chat.reads == 1, "reread the channel, or the bot's message at its end"
         assert len(db.execute(rows, (CHAT,)).fetchall()) == 4
         assert db.execute(quoted).fetchall() == [(10, 2), (11, 1)]
+
+        # Cut off before it saved its position, it carries on from the last stored message.
+        db.execute("DELETE FROM wrapped_progress")
+        assert cog.resume_point(CHAT, START, END) == START + 9
+        assert cog.resume_point(CHAT, END, END + 9) == END - 1, "a new year starts at its start"
 
         quotes.permissions_for.return_value = discord.Permissions.none()
         await cog.run_scan(ctx)
         assert "quote counts are wrong" in ctx.send.await_args.args[0]
+
+        # Several channels are read at once, but not too many, and one failing is on its own.
+        many = [fake_channel(n) for n in range(100, 112)]
+        for channel in many:
+            channel.messages = [fake_message(channel, START + channel.id, 10, "hi")]
+        many[3].broken = True
+        guild.channels = many
+        peak.clear()
+        await cog.run_scan(ctx)
+        summary = ctx.send.await_args.args[0]
+        assert max(peak) == CHANNELS_AT_ONCE, peak
+        assert "11 messages in 12 channels" in summary, summary
+        assert "1 channel(s) stopped partway" in summary, summary
 
     async def cards() -> None:
         with tempfile.TemporaryDirectory() as folder:

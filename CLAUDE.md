@@ -132,8 +132,9 @@ carried over from it, so changing the formula changes everyone's level. In the `
 unit, `ReadWritePaths` is what lets the bot write there; `ProtectHome` blocks it otherwise.
 
 **Phoenem Wrapped.** `cogs/wrapped.py` counts nothing live. `>wrapped scan` reads the year
-from Discord into the same database as levels, and resumes each channel from its newest
-stored message, so it has to keep reading oldest first. It stores everyone and filters by
+from Discord into the same database as levels, five channels at a time
+because Discord's limit is per channel. Each channel resumes from the last message read, so
+it has to keep reading oldest first. It stores everyone and filters by
 role when a card is made. It stores no message text; keep it that way. Quotes are counted
 from `raw_mentions`, because `mentions` includes whoever a reply pinged.
 
