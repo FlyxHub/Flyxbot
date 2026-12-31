@@ -1,7 +1,7 @@
 # Flyxbot
 
 Flyxbot is a moderation and entertainment bot for a single Discord server. It
-provides kick, ban, and slowmode commands for
+provides kick, ban, purge, and slowmode commands for
 moderators, music, levels, games, and lookup commands for everyone, and direct-message
 alerts when someone edits or deletes a message that mentions you.
 
@@ -79,13 +79,13 @@ Paste the token somewhere safe for now. You need it during installation.
    from the portal's **General Information** page:
 
    ```text
-   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=271699030&scope=bot+applications.commands
+   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=271707222&scope=bot+applications.commands
    ```
 
 1. Open the URL in a browser.
 1. Select your server, and then select **Authorize**.
 
-The `permissions=271699030` value grants exactly what Flyxbot's commands need:
+The `permissions=271707222` value grants exactly what Flyxbot's commands need:
 
 | Permission | Required by |
 | --- | --- |
@@ -96,6 +96,7 @@ The `permissions=271699030` value grants exactly what Flyxbot's commands need:
 | Kick Members | `kick`, `modroulette`, `roulette kick` |
 | Ban Members | `ban`, `unban`, `modroulette`, `roulette ban` |
 | Manage Channels | `sm set`, `sm off` |
+| Manage Messages | `purge` |
 | Manage Roles | The [role menus](#role-menus) |
 | Connect, Speak | The [music commands](#music) |
 
@@ -615,12 +616,16 @@ The **Who can run it** column lists the Discord permission a member needs.
 `kick`, `ban`, and `modroulette` also only work on members whose highest role is below
 yours, unless you own the server.
 
+`purge` can't be undone. It skips pinned messages, and looks through the channel's last
+1,000 messages from the past two weeks. If the user has left the server, use their user ID.
+
 | Command | Description | Who can run it |
 | --- | --- | --- |
 | `kick <member> [reason]` | Kicks a member. | Kick Members |
 | `ban <member> [reason]` | Bans a member. | Ban Members |
 | `unban <user> [reason]` | Unbans a user. Accepts a user ID. | Ban Members |
 | `modroulette <member> [kick\|ban]` | One-in-six chance of kicking or banning the member. | Kick Members, plus Ban Members to pick `ban` |
+| `purge <count> [user]` | Deletes up to 100 recent messages in the current channel, or only that user's. | Manage Messages |
 | `sm set <seconds>` | Sets slowmode in the current channel, up to 21600 seconds. | Manage Channels |
 | `sm off` | Turns off slowmode in the current channel. | Manage Channels |
 | `rolemenu create <text>` | Posts a [role menu](#role-menus) in the current channel. | Manage Roles |

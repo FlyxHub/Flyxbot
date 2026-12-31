@@ -69,6 +69,7 @@ unless you own the server. The bot's own role has to be above theirs too.
 | `unban <user> [reason]` | Unbans a user. Takes a user ID. | Ban Members | Ban Members |
 | `modroulette <member> [kick]` | One-in-six chance of kicking the member. | Kick Members | Kick Members |
 | `modroulette <member> ban` | One-in-six chance of banning the member. | Kick Members and Ban Members | Kick Members and Ban Members |
+| `purge <count> [user]` | Deletes up to 100 recent messages in the current channel, or only that user's. Skips pinned messages and anything older than two weeks. Can't be undone. | Manage Messages | Manage Messages |
 | `sm set <seconds>` | Sets slowmode in the current channel, up to 21600 seconds (6 hours). | Manage Channels | Manage Channels |
 | `sm off` | Turns off slowmode in the current channel. | Manage Channels | Manage Channels |
 
