@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import discord
 from discord import app_commands
@@ -12,27 +12,8 @@ from discord.ext import commands
 if TYPE_CHECKING:
     from bot import Flyxbot
 
-#: A roulette round loses on exactly one of these faces.
-ROULETTE_SIDES = 6
-
 YES_EMOJI = "\N{WHITE HEAVY CHECK MARK}"
 NO_EMOJI = "\N{NEGATIVE SQUARED CROSS MARK}"
-
-
-async def play_roulette(
-    ctx: commands.Context, member: discord.Member, action: Literal["kick", "ban"]
-) -> None:
-    """Spin once; on the losing face, kick or ban ``member``."""
-    if random.randint(1, ROULETTE_SIDES) != ROULETTE_SIDES:
-        await ctx.send(f"*click* - {member.mention} lives to see another day.")
-        return
-
-    done = {"kick": "kicked", "ban": "banned"}[action]
-    await ctx.send(f"{member.mention} lost {action} roulette and was {done}.")
-    if action == "kick":
-        await member.kick(reason="Lost kick roulette.")
-    else:
-        await member.ban(reason="Lost ban roulette.", delete_message_seconds=0)
 
 
 class Fun(commands.Cog):
@@ -52,22 +33,6 @@ class Fun(commands.Cog):
             await ctx.send("The first number must be smaller than the second number.")
             return
         await ctx.send(f"Random number between {num1} and {num2} is {random.randint(num1, num2)}")
-
-    @commands.hybrid_group(invoke_without_command=True)
-    @commands.guild_only()
-    async def roulette(self, ctx: commands.Context) -> None:
-        """Games of chance with consequences"""
-        await ctx.send("Roulette. Try `roulette kick` or `roulette ban`.")
-
-    @roulette.command(description="Play a game of kick roulette.")
-    @commands.guild_only()
-    async def kick(self, ctx: commands.Context) -> None:
-        await play_roulette(ctx, ctx.author, "kick")
-
-    @roulette.command(description="Play a game of ban roulette.")
-    @commands.guild_only()
-    async def ban(self, ctx: commands.Context) -> None:
-        await play_roulette(ctx, ctx.author, "ban")
 
     @commands.hybrid_command()
     async def coinflip(self, ctx: commands.Context) -> None:

@@ -9,7 +9,7 @@ but works in any. The whole project is `bot.py`, `config.py`, and the cogs in `c
 There is no test suite; `ruff` is the only tooling (configured in `pyproject.toml`).
 Cogs with real logic carry a self-check instead: `python -m cogs.flashback`,
 `python -m cogs.music`, `python -m cogs.actionlog`,
-`python -m cogs.rolemenu`, `python -m cogs.moderation`, `python -m cogs.levels`, `python -m cogs.wrapped`. It runs from a virtualenv on the host or in a container; both
+`python -m cogs.rolemenu`, `python -m cogs.moderation`, `python -m cogs.levels`, `python -m cogs.wrapped`, `python -m cogs.roulette`. It runs from a virtualenv on the host or in a container; both
 paths are documented in `README.md`.
 
 See `README.md` for setup, required privileged intents, and the env-var table.
@@ -137,6 +137,11 @@ because Discord's limit is per channel. Each channel resumes from the last messa
 it has to keep reading oldest first. It stores everyone and filters by
 role when a card is made. It stores no message text; keep it that way. Quotes are counted
 from `raw_mentions`, because `mentions` includes whoever a reply pinged.
+
+**Roulette.** Only `roulette kick`, which people run on themselves, has a way back in. Don't
+extend it to `modroulette` or `kick`: a moderator's kick shouldn't hand someone's roles back.
+The order matters too. The DM goes out before the kick, because a bot can't DM someone it
+shares no server with, and the roles are saved only once the kick has worked.
 
 **Role menus.** `cogs/rolemenu.py` stores nothing: a button's custom ID is `rolemenu:` plus
 the role's ID, so changing that prefix breaks every menu already posted. `check_can_offer`

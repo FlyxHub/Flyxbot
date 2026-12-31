@@ -79,13 +79,13 @@ Paste the token somewhere safe for now. You need it during installation.
    from the portal's **General Information** page:
 
    ```text
-   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=271707222&scope=bot+applications.commands
+   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=271707223&scope=bot+applications.commands
    ```
 
 1. Open the URL in a browser.
 1. Select your server, and then select **Authorize**.
 
-The `permissions=271707222` value grants exactly what Flyxbot's commands need:
+The `permissions=271707223` value grants exactly what Flyxbot's commands need:
 
 | Permission | Required by |
 | --- | --- |
@@ -97,7 +97,8 @@ The `permissions=271707222` value grants exactly what Flyxbot's commands need:
 | Ban Members | `ban`, `unban`, `modroulette`, `roulette ban` |
 | Manage Channels | `sm set`, `sm off` |
 | Manage Messages | `purge` |
-| Manage Roles | The [role menus](#role-menus) |
+| Manage Roles | The [role menus](#role-menus), and giving roles back after `roulette kick` |
+| Create Invite | `roulette kick`, to invite the loser back |
 | Connect, Speak | The [music commands](#music) |
 
 > [!CAUTION]
@@ -536,8 +537,12 @@ place, see the [command reference](Command%20Reference.md).
 | `quickpoll <question>` | Posts a yes/no poll with reactions. |
 | `av [member]` | Shows a member's avatar. Defaults to you. |
 | `whois [member]` | Shows a member's join date, roles, and ID. Defaults to you. |
-| `roulette kick` | One-in-six chance of kicking you. |
+| `roulette kick` | One-in-six chance of kicking you, with an invite back. |
 | `roulette ban` | One-in-six chance of banning you. |
+
+If you lose `roulette kick`, the bot sends you a direct message with an invite that works
+once, for 7 days. Rejoin in that time and you get your roles back, except any the bot can't
+give out, like ones above its own. `modroulette` and `roulette ban` have no way back.
 
 ### Levels
 
@@ -551,7 +556,7 @@ bot can read. The bot congratulates them in that channel when they reach a new l
 Each server has its own XP. Members who leave drop off the leaderboard, but get their
 XP back if they return.
 
-The XP is in one SQLite file, `data/flyxbot.db`, along with Phoenem Wrapped's data. With Docker it's in the
+The XP is in one SQLite file, `data/flyxbot.db`, along with Phoenem Wrapped's data and the roles waiting for `roulette kick` losers. With Docker it's in the
 `flyxbot_data` volume. To back it up while the bot runs, don't copy the file; ask
 SQLite for a copy instead:
 
@@ -697,7 +702,7 @@ Run `>sync` afterwards if the update added or renamed a command.
 
 If you installed the `systemd` service before the bot had levels, run
 `./scripts/install.sh --systemd` again. Without that, the service can't write its
-database and the level commands don't load.
+database, and the level and roulette commands don't load.
 
 ## Troubleshoot
 
@@ -760,6 +765,7 @@ Removing the bot from a server without deleting it: in Discord, open
 | `bot.py` | Startup, cog loading, and the global error handler. |
 | `config.py` | Settings, read from the environment. |
 | `cogs/fun.py` | Commands available to everyone. |
+| `cogs/roulette.py` | `roulette`, and the way back in after losing. |
 | `cogs/moderation.py` | Moderator commands. |
 | `cogs/music.py` | The music commands and the player behind them. |
 | `cogs/admin.py` | `status`, gated on the server owner. |
