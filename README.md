@@ -574,7 +574,7 @@ can use these commands, get a card, or count towards the group's card.
 | Command | Description |
 | --- | --- |
 | `/wrapped me [member]` or `>wrapped [member]` | Shows a member's messages, busiest day and hour, words typed, who they reply to most, how many times they were quoted, and their share of the year's quotes. Defaults to you. |
-| `wrapped everyone` | Shows the whole group's year, with its most active and most quoted members. |
+| `wrapped everyone [dm]` | Shows the whole group's year, with its most active and most quoted members. The bot's owner can add `true` to also DM every member their own card. |
 
 Someone's quotes are the messages in `WRAPPED_QUOTES_CHANNEL_ID` that mention them. A
 message that mentions two people counts once for each, so everyone's shares can add up to

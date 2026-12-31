@@ -55,7 +55,7 @@ Only available when it's configured.
 | Command | What it does | You need | Bot needs |
 | --- | --- | --- | --- |
 | `/wrapped me [member]` or `>wrapped [member]` | Shows a member's recap of the year. Defaults to you. That member needs the Phoenem role too. | The Phoenem role | Attach Files |
-| `wrapped everyone` | Shows the whole group's year. | The Phoenem role | Attach Files |
+| `wrapped everyone [dm]` | Shows the whole group's year. Set `dm` to `true` to also DM every member their own recap. | The Phoenem role. For `dm`, also being the bot's owner. | Attach Files |
 
 ## Moderation
 

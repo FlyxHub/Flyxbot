@@ -363,15 +363,13 @@ class Wrapped(commands.Cog):
             )
         return members
 
-    async def send_recap(
+    async def make_card(
         self,
-        ctx: commands.Context,
+        guild: discord.Guild,
         members: dict[int, discord.Member],
         member: discord.Member | None = None,
-    ) -> None:
-        """Post the card for one member, or for everyone if there isn't one."""
-        # Everything below can outlast the three seconds Discord allows a slash command.
-        await ctx.defer()
+    ) -> discord.File:
+        """The card for one member, or for everyone if there isn't one."""
         year = current_year(dt.datetime.now(TZ))
         authors = [member.id] if member else list(members)
         recap = await asyncio.to_thread(summarize, DB_PATH, year, authors, set(members))
@@ -409,10 +407,10 @@ class Wrapped(commands.Cog):
                 ("QUOTES", f"{recap.quotes:,}", "in #quotes"),
             ]
 
-        asset = member.display_avatar if member else ctx.guild.icon
+        asset = member.display_avatar if member else guild.icon
         avatar = None
         if asset:
-            with contextlib.suppress(discord.HTTPException):
+            with contextlib.suppress(discord.HTTPException, aiohttp.ClientError, TimeoutError):
                 avatar = await asset.replace(size=256, format="png").read()
         card = await asyncio.to_thread(
             render_recap,
@@ -423,7 +421,34 @@ class Wrapped(commands.Cog):
             recap.hours,
             tiles,
         )
-        await ctx.send(file=discord.File(card, "wrapped.png"))
+        return discord.File(card, "wrapped.png")
+
+    async def dm_cards(self, ctx: commands.Context, members: dict[int, discord.Member]) -> None:
+        """DM every member their own card, then say how that went."""
+        year = current_year(dt.datetime.now(TZ))
+        sent, empty, failed = 0, 0, []
+        # One at a time, because Discord blocks bots that open a lot of DMs at once.
+        for member in members.values():
+            try:
+                card = await self.make_card(ctx.guild, members, member)
+            except commands.UserInputError:
+                empty += 1  # They have no messages to recap.
+                continue
+            try:
+                await member.send(f"Your {year} Phoenem Wrapped is here! Check it out!", file=card)
+            # One member's closed DMs mustn't stop the others.
+            except (discord.HTTPException, aiohttp.ClientError, TimeoutError) as exc:
+                log.warning("Couldn't DM %s their Wrapped: %s", member, exc)
+                failed.append(member)
+            else:
+                sent += 1
+
+        lines = [f"Sent {counted(sent, 'member')} their own Wrapped."]
+        if empty:
+            lines.append(f"Skipped {counted(empty, 'member')} with no messages to recap.")
+        if failed:
+            lines.append(f"I couldn't DM {counted(len(failed), 'member')}; the log has a list.")
+        await ctx.send("\n".join(lines))
 
     @commands.hybrid_group(fallback="me", invoke_without_command=True)
     @commands.guild_only()
@@ -435,13 +460,23 @@ class Wrapped(commands.Cog):
         member = member or ctx.author
         if member.id not in members:
             raise commands.UserInputError(f"{member.display_name} doesn't have the Phoenem role.")
-        await self.send_recap(ctx, members, member)
+        # Making a card can outlast the three seconds Discord allows a slash command.
+        await ctx.defer()
+        await ctx.send(file=await self.make_card(ctx.guild, members, member))
 
     @wrapped.command(description="Shows Phoenem Wrapped for the whole group.")
     @commands.guild_only()
     @commands.bot_has_permissions(attach_files=True)
-    async def everyone(self, ctx: commands.Context) -> None:
-        await self.send_recap(ctx, self.phoenem(ctx))
+    @app_commands.describe(dm="Also DM every member their own recap. Only for the bot's owner.")
+    async def everyone(self, ctx: commands.Context, dm: bool = False) -> None:
+        members = self.phoenem(ctx)
+        # Anyone in the group can ask for the card, but not have the bot message everybody.
+        if dm and not await ctx.bot.is_owner(ctx.author):
+            raise commands.UserInputError("Only the bot's owner can DM everyone their Wrapped.")
+        await ctx.defer()
+        await ctx.send(file=await self.make_card(ctx.guild, members))
+        if dm:
+            await self.dm_cards(ctx, members)
 
     @wrapped.command(with_app_command=False)
     @commands.guild_only()
@@ -762,6 +797,37 @@ if __name__ == "__main__":
                         assert "Phoenem role" in str(exc)
                     else:
                         raise AssertionError(f"{command} worked without the role")
+
+                # Eleven's DMs are closed, which mustn't keep twelve from getting a card.
+                # Thirteen has no messages, so there's nothing to send.
+                thirteen = person(13, "thirteen")
+                role.members = [eleven, ten, outsider, thirteen]
+                eleven.send.side_effect = discord.Forbidden(Mock(status=403, reason=""), "no")
+                ctx = Mock(guild=guild, author=ten, defer=AsyncMock(), send=AsyncMock())
+                ctx.bot.is_owner = AsyncMock(return_value=False)
+                try:
+                    await cog.everyone.callback(cog, ctx, True)
+                except commands.UserInputError as exc:
+                    assert "owner" in str(exc)
+                else:
+                    raise AssertionError("someone other than the owner sent the DMs")
+                assert not ctx.send.called and not ten.send.called
+
+                ctx.bot.is_owner.return_value = True
+                await cog.everyone.callback(cog, ctx)
+                assert ctx.send.await_count == 1 and not ten.send.called, "DMed without dm"
+                await cog.everyone.callback(cog, ctx, True)
+                for member in (ten, outsider):
+                    member.send.assert_awaited_once()
+                    assert f"Your {YEAR} Phoenem" in member.send.await_args.args[0]
+                    card = Image.open(member.send.await_args.kwargs["file"].fp)
+                    assert card.size == CARD_SIZE
+                assert not thirteen.send.called
+                assert ctx.send.await_args.args[0].splitlines() == [
+                    "Sent 2 members their own Wrapped.",
+                    "Skipped 1 member with no messages to recap.",
+                    "I couldn't DM 1 member; the log has a list.",
+                ]
             db.close()
 
     settings = SimpleNamespace(wrapped_role_id=ROLE, wrapped_quotes_channel_id=QUOTES)
