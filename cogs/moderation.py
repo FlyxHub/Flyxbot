@@ -7,6 +7,7 @@ never seen before with no setup beyond inviting the bot.
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import TYPE_CHECKING, Literal
 
 import discord
@@ -20,6 +21,13 @@ if TYPE_CHECKING:
 
 #: Discord's own ceiling for per-channel slowmode.
 MAX_SLOWMODE_SECONDS = 21600
+
+#: Discord bulk-deletes at most 100 messages at a time, none older than two weeks. The hour
+#: is slack, because one message over the line makes it refuse the whole batch.
+MAX_PURGE = 100
+MAX_PURGE_AGE = dt.timedelta(days=14) - dt.timedelta(hours=1)
+#: How far back to look, so purging someone who hasn't posted lately doesn't read forever.
+PURGE_SEARCH_LIMIT = 1000
 
 
 def check_outranks(author: discord.Member, member: discord.Member) -> None:
@@ -117,6 +125,44 @@ class Moderation(commands.Cog):
 
         await play_roulette(ctx, member, action)
 
+    # `user` isn't a Member so that this works on someone who was just banned or left.
+    @commands.hybrid_command()
+    @commands.guild_only()
+    @commands.has_permissions(manage_messages=True)
+    @commands.bot_has_permissions(manage_messages=True, read_message_history=True)
+    @app_commands.describe(
+        count="How many messages to delete, up to 100.",
+        user="Only delete messages from this user.",
+    )
+    async def purge(
+        self,
+        ctx: commands.Context,
+        count: commands.Range[int, 1, MAX_PURGE],
+        user: discord.User | None = None,
+    ) -> None:
+        """Deletes recent messages in this channel, except pinned ones"""
+        # Searching can take longer than the three seconds a slash command has to answer.
+        await ctx.defer()
+        messages = []
+        async for message in ctx.channel.history(
+            limit=PURGE_SEARCH_LIMIT,
+            before=ctx.message,
+            after=discord.utils.utcnow() - MAX_PURGE_AGE,
+            oldest_first=False,
+        ):
+            if message.pinned or not message.type.is_deletable():
+                continue
+            if user is None or message.author.id == user.id:
+                messages.append(message)
+                if len(messages) == count:
+                    break
+
+        if not messages:
+            await ctx.send("I didn't find any messages to delete.")
+            return
+        await ctx.channel.delete_messages(messages, reason=f"Purge by {ctx.author}")
+        await ctx.send(f"Deleted {len(messages)} message{'s' if len(messages) != 1 else ''}.")
+
     @commands.hybrid_group(invoke_without_command=True)
     @commands.guild_only()
     async def sm(self, ctx: commands.Context) -> None:
@@ -182,4 +228,38 @@ if __name__ == "__main__":
         assert not punished(command, person(2, 5), person(3, 5), *args), "hit a peer"
         assert not punished(command, person(2, 5), person(3, 6), *args), "hit a superior"
         assert punished(command, person(1, 0), person(3, 6), *args), "the owner outranks all"
+
+    def purged(count: int, user_id: int | None = None) -> list[int]:
+        """Run purge on a made-up channel and return the IDs it deleted."""
+
+        async def history(*, limit: int, oldest_first: bool, **_: object):
+            assert not oldest_first, "would delete the oldest messages instead of the newest"
+            # Newest first: (ID, author, pinned, type).
+            for message_id, author_id, pinned, kind in (
+                (6, 10, False, discord.MessageType.default),
+                (5, 11, False, discord.MessageType.reply),
+                (4, 10, True, discord.MessageType.default),
+                (3, 11, False, discord.MessageType.thread_starter_message),
+                (2, 10, False, discord.MessageType.default),
+                (1, 11, False, discord.MessageType.default),
+            )[:limit]:
+                author = SimpleNamespace(id=author_id)
+                yield SimpleNamespace(id=message_id, author=author, pinned=pinned, type=kind)
+
+        channel = SimpleNamespace(history=history, delete_messages=AsyncMock())
+        ctx = SimpleNamespace(
+            author="mod", channel=channel, message=None, defer=AsyncMock(), send=AsyncMock()
+        )
+        user = SimpleNamespace(id=user_id) if user_id else None
+        asyncio.run(Moderation.purge.callback(Moderation(None), ctx, count, user))
+        assert ctx.send.await_count == 1
+        if not channel.delete_messages.await_count:
+            return []
+        return [message.id for message in channel.delete_messages.await_args.args[0]]
+
+    assert purged(2) == [6, 5]
+    assert purged(100) == [6, 5, 2, 1], "pinned and undeletable messages stay"
+    assert purged(1, 11) == [5]
+    assert purged(100, 10) == [6, 2]
+    assert purged(100, 12) == []
     print("ok")

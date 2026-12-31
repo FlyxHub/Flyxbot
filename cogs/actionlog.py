@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import logging
+import textwrap
 from typing import TYPE_CHECKING
 
 import discord
@@ -38,6 +40,21 @@ def role_changes(before: discord.Role, after: discord.Role) -> list[str]:
     for permission, allowed in sorted(set(after.permissions) - set(before.permissions)):
         changes.append(f"{'Granted' if allowed else 'Removed'}: {permission.replace('_', ' ')}")
     return changes
+
+
+def transcript(messages: list[discord.Message]) -> str:
+    """Deleted messages as plain text, oldest first."""
+    entries = []
+    for message in sorted(messages, key=lambda m: m.id):
+        author = message.author
+        lines = [message.clean_content] if message.clean_content else []
+        lines += [f"[attachment: {a.filename}]" for a in message.attachments]
+        # Indented so nobody can type something that looks like another person's entry.
+        body = textwrap.indent("\n".join(lines) or "(no text content)", "    ")
+        entries.append(
+            f"{message.created_at:%Y-%m-%d %H:%M:%S} UTC, {author} ({author.id})\n{body}"
+        )
+    return "\n\n".join(entries)
 
 
 class ActionLog(commands.Cog):
@@ -138,13 +155,18 @@ class ActionLog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
-        if self.channel_for(payload.guild_id) is None:
+        channel = self.channel_for(payload.guild_id)
+        if channel is None:
             return
-        await self.record(
-            self.bot.get_guild(payload.guild_id),
-            "Messages bulk deleted",
-            f"{len(payload.message_ids)} messages deleted in <#{payload.channel_id}>",
-        )
+
+        description = f"{len(payload.message_ids)} messages deleted in <#{payload.channel_id}>."
+        files = []
+        messages = [m for m in payload.cached_messages if not m.author.bot]
+        if messages and channel.permissions_for(channel.guild.me).attach_files:
+            text = io.BytesIO(transcript(messages).encode())
+            files.append(discord.File(text, "deleted-messages.txt"))
+            description += f" The file has the text of {len(messages)} of them."
+        await self.record(channel.guild, "Messages bulk deleted", description, files=files)
 
     # ponytail: only sees messages still in discord.py's cache (the last 1000 since startup),
     # because nothing else knows the old text. Raise max_messages in bot.py if edits go missing.
@@ -328,4 +350,37 @@ if __name__ == "__main__":
     channel.send.assert_not_awaited()
     asyncio.run(cog.record(SimpleNamespace(id=1), "hello", fields={"Empty": ""}))
     channel.send.assert_awaited_once()
+
+    def deleted(message_id: int, content: str, *files: str, bot: bool = False) -> Mock:
+        author = Mock(id=7, bot=bot, __str__=lambda _: "al")
+        return Mock(
+            id=message_id,
+            clean_content=content,
+            author=author,
+            attachments=[SimpleNamespace(filename=name) for name in files],
+            created_at=dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=dt.UTC),
+        )
+
+    def bulk_delete(guild_id: int, *, attach_files: bool = True) -> tuple[str, list[str]] | None:
+        """Bulk delete four messages, one unknown to the bot; return what the log got."""
+        channel.send.reset_mock()
+        channel.guild = SimpleNamespace(id=1, me=None)
+        channel.permissions_for.return_value = discord.Permissions(attach_files=attach_files)
+        cached = [deleted(3, "", "cat.png"), deleted(1, "hi\nal (8)"), deleted(2, "x", bot=True)]
+        payload = SimpleNamespace(
+            guild_id=guild_id, channel_id=5, message_ids={1, 2, 3, 4}, cached_messages=cached
+        )
+        asyncio.run(cog.on_raw_bulk_message_delete(payload))
+        if not channel.send.await_count:
+            return None
+        sent = channel.send.await_args.kwargs
+        return sent["embed"].description, [f.fp.read().decode() for f in sent["files"]]
+
+    header = "2026-01-02 03:04:05 UTC, al (7)"
+    assert bulk_delete(1) == (
+        "4 messages deleted in <#5>. The file has the text of 2 of them.",
+        [f"{header}\n    hi\n    al (8)\n\n{header}\n    [attachment: cat.png]"],
+    )
+    assert bulk_delete(1, attach_files=False) == ("4 messages deleted in <#5>.", [])
+    assert bulk_delete(2) is None, "another server's messages leaked"
     print("ok")

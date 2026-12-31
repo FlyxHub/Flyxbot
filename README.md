@@ -1,7 +1,7 @@
 # Flyxbot
 
 Flyxbot is a moderation and entertainment bot for a single Discord server. It
-provides kick, ban, and slowmode commands for
+provides kick, ban, purge, and slowmode commands for
 moderators, music, levels, games, and lookup commands for everyone, and direct-message
 alerts when someone edits or deletes a message that mentions you.
 
@@ -79,23 +79,24 @@ Paste the token somewhere safe for now. You need it during installation.
    from the portal's **General Information** page:
 
    ```text
-   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=271699030&scope=bot+applications.commands
+   https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=271707222&scope=bot+applications.commands
    ```
 
 1. Open the URL in a browser.
 1. Select your server, and then select **Authorize**.
 
-The `permissions=271699030` value grants exactly what Flyxbot's commands need:
+The `permissions=271707222` value grants exactly what Flyxbot's commands need:
 
 | Permission | Required by |
 | --- | --- |
 | View Channels, Send Messages, Read Message History | Every command |
 | Embed Links | `whois`, `av`, `quickpoll`, the DM alerts, and the action log |
-| Attach Files | `rank`, `wrapped`, and the action log to keep a copy of deleted images |
+| Attach Files | `rank`, `wrapped`, and the action log to keep copies of deleted images and bulk-deleted text |
 | Add Reactions | `quickpoll` |
 | Kick Members | `kick`, `modroulette`, `roulette kick` |
 | Ban Members | `ban`, `unban`, `modroulette`, `roulette ban` |
 | Manage Channels | `sm set`, `sm off` |
+| Manage Messages | `purge` |
 | Manage Roles | The [role menus](#role-menus) |
 | Connect, Speak | The [music commands](#music) |
 
@@ -376,7 +377,7 @@ that channel is in, and posts an embed when any of these happen:
 
 | About | Events |
 | --- | --- |
-| Messages | Deleted (with a copy of any images Discord still has), edited, and bulk deleted. Messages from bots are skipped. |
+| Messages | Deleted (with a copy of any images Discord still has), edited, and bulk deleted (with a text file of what they said, but no images). Messages from bots are skipped. |
 | Members | Joined, left, banned, unbanned, timed out, nickname changed, and roles added or removed. |
 | Roles | Created, deleted, and updated. |
 | Channels | Created and deleted. |
@@ -615,12 +616,16 @@ The **Who can run it** column lists the Discord permission a member needs.
 `kick`, `ban`, and `modroulette` also only work on members whose highest role is below
 yours, unless you own the server.
 
+`purge` can't be undone. It skips pinned messages, and looks through the channel's last
+1,000 messages from the past two weeks. If the user has left the server, use their user ID.
+
 | Command | Description | Who can run it |
 | --- | --- | --- |
 | `kick <member> [reason]` | Kicks a member. | Kick Members |
 | `ban <member> [reason]` | Bans a member. | Ban Members |
 | `unban <user> [reason]` | Unbans a user. Accepts a user ID. | Ban Members |
 | `modroulette <member> [kick\|ban]` | One-in-six chance of kicking or banning the member. | Kick Members, plus Ban Members to pick `ban` |
+| `purge <count> [user]` | Deletes up to 100 recent messages in the current channel, or only that user's. | Manage Messages |
 | `sm set <seconds>` | Sets slowmode in the current channel, up to 21600 seconds. | Manage Channels |
 | `sm off` | Turns off slowmode in the current channel. | Manage Channels |
 | `rolemenu create <text>` | Posts a [role menu](#role-menus) in the current channel. | Manage Roles |
