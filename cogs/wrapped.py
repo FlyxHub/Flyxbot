@@ -425,6 +425,7 @@ class Wrapped(commands.Cog):
 
     async def dm_cards(self, ctx: commands.Context, members: dict[int, discord.Member]) -> None:
         """DM every member their own card, then say how that went."""
+        year = current_year(dt.datetime.now(TZ))
         sent, empty, failed = 0, 0, []
         # One at a time, because Discord blocks bots that open a lot of DMs at once.
         for member in members.values():
@@ -434,7 +435,7 @@ class Wrapped(commands.Cog):
                 empty += 1  # They have no messages to recap.
                 continue
             try:
-                await member.send("Your Phoenem Wrapped is here!", file=card)
+                await member.send(f"Your {year} Phoenem Wrapped is here! Check it out!", file=card)
             # One member's closed DMs mustn't stop the others.
             except (discord.HTTPException, aiohttp.ClientError, TimeoutError) as exc:
                 log.warning("Couldn't DM %s their Wrapped: %s", member, exc)
@@ -818,6 +819,7 @@ if __name__ == "__main__":
                 await cog.everyone.callback(cog, ctx, True)
                 for member in (ten, outsider):
                     member.send.assert_awaited_once()
+                    assert f"Your {YEAR} Phoenem" in member.send.await_args.args[0]
                     card = Image.open(member.send.await_args.kwargs["file"].fp)
                     assert card.size == CARD_SIZE
                 assert not thirteen.send.called
