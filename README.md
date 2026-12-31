@@ -91,7 +91,7 @@ The `permissions=271707222` value grants exactly what Flyxbot's commands need:
 | --- | --- |
 | View Channels, Send Messages, Read Message History | Every command |
 | Embed Links | `whois`, `av`, `quickpoll`, the DM alerts, and the action log |
-| Attach Files | `rank`, `wrapped`, and the action log to keep a copy of deleted images |
+| Attach Files | `rank`, `wrapped`, and the action log to keep copies of deleted images and bulk-deleted text |
 | Add Reactions | `quickpoll` |
 | Kick Members | `kick`, `modroulette`, `roulette kick` |
 | Ban Members | `ban`, `unban`, `modroulette`, `roulette ban` |
@@ -377,7 +377,7 @@ that channel is in, and posts an embed when any of these happen:
 
 | About | Events |
 | --- | --- |
-| Messages | Deleted (with a copy of any images Discord still has), edited, and bulk deleted. Messages from bots are skipped. |
+| Messages | Deleted (with a copy of any images Discord still has), edited, and bulk deleted (with a text file of what they said, but no images). Messages from bots are skipped. |
 | Members | Joined, left, banned, unbanned, timed out, nickname changed, and roles added or removed. |
 | Roles | Created, deleted, and updated. |
 | Channels | Created and deleted. |
