@@ -23,7 +23,7 @@ explanations, see the [README](README.md).
 | `quickpoll <question>`\* | Posts a yes/no poll with reactions. | Nothing | Embed Links, Add Reactions |
 | `av [member]`\* | Shows a member's avatar. Defaults to you. | Nothing | Embed Links |
 | `whois [member]` | Shows when a member joined and made their account, plus their roles and ID. Defaults to you. | Nothing | Embed Links |
-| `roulette kick` | One-in-six chance of kicking **you**. | Nothing | Kick Members |
+| `roulette kick` | One-in-six chance of kicking **you**. If you lose, the bot DMs you an invite, and gives your roles back if you rejoin within 7 days. | Nothing | Kick Members, plus Create Invite and Manage Roles for the way back |
 | `roulette ban` | One-in-six chance of banning **you**. | Nothing | Ban Members |
 | `>help [command]`\* | Lists the text commands, or explains one. Text only. | Nothing | Nothing extra |
 

@@ -14,7 +14,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from cogs.fun import play_roulette
+from cogs.roulette import play_roulette
 
 if TYPE_CHECKING:
     from bot import Flyxbot
